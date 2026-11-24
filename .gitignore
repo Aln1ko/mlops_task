@@ -1,0 +1,19 @@
+# Python / uv
+__pycache__/
+*.py[cod]
+.venv/
+.ruff_cache/
+
+# Secrets & local config
+.env
+.env.*
+
+# Data & artifacts (для майбутніх лаб)
+data/
+mlruns/
+*.parquet
+*.json
+!pyproject.toml
+
+*.docx
+*.zip

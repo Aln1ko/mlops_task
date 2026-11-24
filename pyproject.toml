@@ -1,0 +1,20 @@
+[project]
+name = "dynamic-news-classification"
+version = "0.1.0"
+description = "End-to-end MLOps system for dynamic news article classification with ML and LLM/RAG"
+readme = "README.md"
+requires-python = ">=3.12"
+dependencies = []
+
+[dependency-groups]
+dev = [
+    "pre-commit>=4.0.0",
+    "ruff>=0.9.0",
+]
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "SIM"]
