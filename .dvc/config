@@ -1,0 +1,7 @@
+[core]
+    remote = minio
+['remote "minio"']
+    url = s3://dvc-storage
+    endpointurl = http://localhost:9000
+['remote "dagshub"']
+    url = https://dagshub.com/Aln1ko/mlops_task.dvc

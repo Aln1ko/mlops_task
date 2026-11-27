@@ -4,7 +4,9 @@ version = "0.1.0"
 description = "End-to-end MLOps system for dynamic news article classification with ML and LLM/RAG"
 readme = "README.md"
 requires-python = ">=3.12"
-dependencies = []
+dependencies = [
+    "dvc[s3]>=3.67.1",
+]
 
 [dependency-groups]
 dev = [
