@@ -1,5 +1,6 @@
 import logging
 import os
+from datetime import timedelta
 
 import pandas as pd
 from sqlalchemy import create_engine, inspect, text
@@ -407,4 +408,126 @@ def quality_check_batch(load_stats) -> dict:
         "uppercase_ratio_avg": float(upper_ratio_avg or 0.0),
     }
     logger.info("quality_check_batch OK: %s", result)
+    return result
+
+
+_DDL_FEATURE_TABLE = """
+CREATE TABLE IF NOT EXISTS author_features (
+    author_id                   TEXT             NOT NULL,
+    event_timestamp             TIMESTAMPTZ      NOT NULL,
+    author_articles_30d         INTEGER          NOT NULL,
+    author_avg_headline_len_30d DOUBLE PRECISION NOT NULL,
+    author_top_category_90d     VARCHAR(64)      NOT NULL,
+    feature_version             VARCHAR(16)      NOT NULL,
+    created_at                  TIMESTAMPTZ      NOT NULL,
+    PRIMARY KEY (author_id, event_timestamp, feature_version)
+);
+"""
+
+
+def build_feature_table(
+    start_date: str,
+    end_date: str,
+    feature_version: str = "v1",
+    parquet_path: str = "/opt/airflow/data/features/author_features.parquet",
+) -> dict:
+    """
+    Ідемпотентно обчислює віконні ознаки авторів станом на кінець батчу (end_date)
+    суворо без зазирання в майбутнє (article_date < end_date), оновлює таблицю
+    author_features у PostgreSQL та експортує зріз у Parquet для Feast.
+    """
+    db_url = os.environ["NEWS_DB_URL"]
+    engine = create_engine(db_url, future=True)
+
+    end_ts = pd.Timestamp(end_date, tz="UTC")
+    end_d = end_ts.date()
+    start_90d = end_d - timedelta(days=90)
+    start_30d = end_d - timedelta(days=30)
+
+    query = text(
+        """
+        SELECT article_date, headline, category, author_id
+        FROM cleaned_news
+        WHERE article_date >= :start_90d
+          AND article_date < :end_d
+        """
+    )
+
+    with engine.connect() as conn:
+        df = pd.read_sql(query, conn, params={"start_90d": start_90d, "end_d": end_d})
+
+    if df.empty:
+        raise ValueError(f"У cleaned_news немає даних до {end_d} для побудови таблиці фіч.")
+
+    df["article_date"] = pd.to_datetime(df["article_date"]).dt.date
+    df["headline_len"] = df["headline"].fillna("").str.len()
+    global_avg_len = float(df["headline_len"].mean())
+
+    authors = sorted(df["author_id"].dropna().unique().tolist())
+
+    df_30d = df[df["article_date"] >= start_30d]
+    stats_30d = df_30d.groupby("author_id", as_index=True).agg(
+        author_articles_30d=("headline", "count"),
+        author_avg_headline_len_30d=("headline_len", "mean"),
+    )
+
+    cat_counts = (
+        df.groupby(["author_id", "category"], as_index=False)
+        .size()
+        .sort_values(["author_id", "size", "category"], ascending=[True, False, True])
+    )
+    top_cat_90d = cat_counts.drop_duplicates(subset=["author_id"]).set_index("author_id")[
+        "category"
+    ]
+
+    features_df = pd.DataFrame({"author_id": authors})
+    features_df = features_df.merge(stats_30d, on="author_id", how="left")
+    features_df["author_articles_30d"] = (
+        features_df["author_articles_30d"].fillna(0).astype("int64")
+    )
+    features_df["author_avg_headline_len_30d"] = (
+        features_df["author_avg_headline_len_30d"].fillna(global_avg_len).astype("float64")
+    )
+    features_df["author_top_category_90d"] = (
+        features_df["author_id"].map(top_cat_90d).fillna("UNKNOWN").astype(str)
+    )
+    features_df["event_timestamp"] = end_ts
+    features_df["feature_version"] = feature_version
+    features_df["created_at"] = pd.Timestamp.now(tz="UTC")
+
+    with engine.begin() as conn:
+        conn.execute(text(_DDL_FEATURE_TABLE))
+        conn.execute(
+            text(
+                "DELETE FROM author_features WHERE event_timestamp = :ts AND feature_version = :ver"
+            ),
+            {"ts": end_ts.to_pydatetime(), "ver": feature_version},
+        )
+        features_df.to_sql(
+            "author_features",
+            conn,
+            if_exists="append",
+            index=False,
+            method="multi",
+            chunksize=1000,
+        )
+        full_df = pd.read_sql(
+            text("SELECT * FROM author_features ORDER BY event_timestamp, author_id"),
+            conn,
+        )
+
+    full_df["event_timestamp"] = pd.to_datetime(full_df["event_timestamp"], utc=True)
+    full_df["created_at"] = pd.to_datetime(full_df["created_at"], utc=True)
+
+    os.makedirs(os.path.dirname(parquet_path), exist_ok=True)
+    full_df.to_parquet(parquet_path, engine="pyarrow", index=False, compression="snappy")
+
+    result = {
+        "event_timestamp": str(end_ts),
+        "feature_version": feature_version,
+        "batch_authors": int(len(features_df)),
+        "total_feature_rows": int(len(full_df)),
+        "parquet_path": parquet_path,
+    }
+    logger.info("build_feature_table done: %s", result)
     return result

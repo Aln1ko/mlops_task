@@ -127,6 +127,7 @@
 | `author_articles_30d` | Numeric (int) | Кількість статей цього автора за останні 30 днів | Feature Store (Feast online store): віконний агрегат, розрахований ETL-пайплайном за `author_id` (`0` для нового автора) |
 | `author_avg_headline_len_30d` | Numeric (float) | Середня довжина заголовків цього автора за останні 30 днів | Feature Store (Feast online store): віконний агрегат із ETL-пайплайну за `author_id` (глобальне середнє для нового автора) |
 | `author_top_category_90d` | Categorical | Найчастіша рубрика, в якій писав автор за останні 90 днів | Feature Store (Feast online store): віконний агрегат із ETL-пайплайну за `author_id` (`UNKNOWN` для нового автора) |
+| `feature_version` | Metadata (`str`) | Версія схеми та логіки розрахунку віконних ознак (`"v1"`) | Feature Store (Feast online store): повертається разом із віконними агрегатами автора для контролю сумісності навчання та інференсу |
 
 ### 5.4. Офлайн-оцінка (Offline Evaluation)
 

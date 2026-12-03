@@ -135,3 +135,23 @@ docker compose exec -T postgres sh -c 'psql -U $POSTGRES_USER -d $POSTGRES_DB -c
 
 ![Падіння перевірки якості в Airflow 3 (огляд)](docs/images/airflow_failed_1.png)
 ![Падіння перевірки якості в Airflow 3 (деталі графа)](docs/images/airflow_failed_2.png)
+
+
+## Feature Store (Feast) та Point-in-Time Correctness
+
+Окрема задача `build_features` у кінці ETL-пайплайну (`build_feature_table` у [`src/news_classifier/etl.py`](src/news_classifier/etl.py)) ідемпотентно розраховує віконні ознаки авторів (`author_articles_30d`, `author_avg_headline_len_30d`, `author_top_category_90d`) із версією `feature_version="v1"`, зберігає їх у таблицю `author_features` у PostgreSQL та оновлює `data/features/author_features.parquet`.
+
+Опис сутності (`Entity("author")`) та представлення ознак (`FeatureView("author_stats")`) міститься у [`feature_repo/features.py`](feature_repo/features.py).
+
+### Ініціалізація та перевірка відсутності зазирання в майбутнє
+
+```bash
+uv run feast -c feature_repo apply
+uv run python scripts/demo_feast_pit.py
+```
+
+Приклад виводу (мітка часу запиту потрапляє між зрізами `2012-02-01` та `2012-03-01`, тому Feast повертає значення попереднього зрізу):
+
+| author_id | event_timestamp | author_articles_30d | author_avg_headline_len_30d | author_top_category_90d | feature_version |
+| --- | --- | ---: | ---: | --- | --- |
+| `aaron anson` | `2012-02-15 12:00:00+00:00` | 1 | 21.0 | `WELLNESS` | `v1` |

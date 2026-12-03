@@ -9,6 +9,7 @@ from airflow.sdk import dag, get_current_context, task
 from airflow.timetables.interval import CronDataIntervalTimetable
 
 from news_classifier.etl import (
+    build_feature_table,
     extract_batch,
     load_batch,
     quality_check_batch,
@@ -41,13 +42,13 @@ def _resolve_interval(context: dict[str, Any]) -> tuple[str, str]:
 
 @dag(
     dag_id="news_etl_dag",
-    description="Monthly idempotent ETL pipeline for HuffPost news dataset",
+    description="Monthly idempotent ETL and feature  pipeline for HuffPost news dataset",
     schedule=CronDataIntervalTimetable("@monthly", timezone="UTC"),
     start_date=datetime(2012, 1, 1, tzinfo=UTC),
     end_date=datetime(2022, 10, 1, tzinfo=UTC),
     catchup=False,
     max_active_runs=1,
-    tags=["lab2", "etl", "huffpost"],
+    tags=["lab2", "etl", "feast", "huffpost"],
 )
 def news_etl_pipeline() -> None:
     @task
@@ -106,12 +107,21 @@ def news_etl_pipeline() -> None:
     def quality_check(load_stats: dict[str, Any]) -> dict[str, Any]:
         return quality_check_batch(load_stats=load_stats)
 
+    @task
+    def build_features(qc_stats: dict[str, Any]) -> dict[str, Any]:
+        return build_feature_table(
+            start_date=qc_stats["start_date"],
+            end_date=qc_stats["end_date"],
+            feature_version="v1",
+        )
+
     # Побудова графа задач (послідовний ланцюжок)
     extracted = extract()
     validated = validate(extracted)
     transformed = transform(validated)
     loaded = load(transformed)
-    quality_check(loaded)
+    checked = quality_check(loaded)
+    build_features(checked)
 
 
 news_etl_pipeline()

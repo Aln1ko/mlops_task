@@ -1,0 +1,9 @@
+project: news_classifier
+provider: local
+registry: ../data/features/registry.db
+online_store:
+  type: sqlite
+  path: ../data/features/online_store.db
+offline_store:
+  type: file
+entity_key_serialization_version: 3
