@@ -26,3 +26,112 @@ make lint
 | Автоматизація команд (`make setup`, `make lint`) | Виконано | [`Makefile`](Makefile) |
 | Локальна перевірка перед комітом (`pre-commit` + `ruff`) | Виконано | [`.pre-commit-config.yaml`](.pre-commit-config.yaml) |
 | CI-пайплайн на GitHub Actions (лінт на кожен `push`) | Виконано | [`.github/workflows/ci.yml`](.github/workflows/ci.yml) |
+
+
+## Версіонування даних (DVC) та локальна інфраструктура
+
+### Типи remote-сховищ
+
+У проєкті налаштовано два DVC remote-сховища (публічна конфігурація зафіксована у `.dvc/config`, облікові дані для запису зберігаються виключно локально у `.dvc/config.local` і не комітяться в Git):
+
+| Remote | Тип сховища | URL / Призначення |
+| --- | --- | --- |
+| `dagshub` | Публічний HTTPS DVC remote (**DagsHub**) | `https://dagshub.com/Aln1ko/mlops_task.dvc` — публічне сховище для завантаження даних на чистому клоні без авторизації |
+| `minio` *(default)* | Локальне S3-сумісне сховище (**MinIO / Silo** у Docker) | `s3://dvc-storage` (`http://localhost:9000`) — локальний S3-стенд для розробки |
+
+### Завантаження даних на чистому клоні репозиторію
+
+Для відтворення даних достатньо встановити залежності та виконати `dvc pull` із публічного remote (авторизація та запуск локального Docker для цього кроку не потрібні):
+
+```bash
+uv sync
+uv run dvc pull -r dagshub
+```
+
+### Контрольні суми (Checksums)
+
+| Файл | Розмір (байт) | SHA-256 | MD5 (DVC) |
+| --- | --- | --- | --- |
+| `data/raw/News_Category_Dataset_v3.json` | `87295572` | `2CFC51FA4A82A96ECBE251FA383737AA1DEA2E0A517F61DECE633FCC25A4A065` | `bcd4791916daeac3fa5dc76786dd8bd5` |
+
+Перевірка контрольної суми завантаженого файлу:
+
+```bash
+# Linux / macOS
+sha256sum data/raw/News_Category_Dataset_v3.json
+```
+
+```powershell
+# Windows (PowerShell)
+Get-FileHash data/raw/News_Category_Dataset_v3.json -Algorithm SHA256
+```
+
+### Запуск локальної інфраструктури (PostgreSQL + MinIO)
+
+```bash
+cp .env.example .env
+docker compose up -d
+```
+
+Після запуску піднімаються PostgreSQL 16 із `pgvector` (`localhost:5432`, бази `news_warehouse`, `airflow`, `mlflow`), S3 API (`http://localhost:9000`) та веб-консоль сховища (`http://localhost:9001`) із попередньо створеними бакетами `dvc-storage` і `mlflow-artifacts`.
+
+## Оркестрований ETL-пайплайн (Apache Airflow 3)
+
+### Архітектура DAG та робота з інтервалами в Airflow 3
+
+Пайплайн реалізовано у [`dags/news_etl_dag.py`](dags/news_etl_dag.py) (бізнес-логіка — у [`src/news_classifier/etl.py`](src/news_classifier/etl.py)) як послідовний граф із 5 задач:
+
+1. **`extract`** (`extract_batch`) — зчитує сирий JSON Lines датасет, фільтрує статті за напіввідкритим інтервалом `[data_interval_start, data_interval_end)` та зберігає проміжний зріз у Parquet (`data/processed/staging/`).
+2. **`validate`** (`validate_batch`) — виконує pre-load перевірку якості сирого батчу (відповідність схеми колонок, непорожній зріз, валідність і межі дат, `0%` порожніх значень у `category` та `≤ 5%` у `headline`).
+3. **`transform`** (`transform_batch`) — видаляє поле `link` (захист від data leakage), нормалізує тексти та категорії (`UPPER`), виділяє `author_id` і додає службові поля `batch_month` та `loaded_at`.
+4. **`load`** (`load_batch`) — ідемпотентно завантажує очищений батч у таблицю `cleaned_news` бази PostgreSQL (`news_warehouse`).
+5. **`quality_check`** (`quality_check_batch`) — виконує post-load перевірку інваріантів безпосередньо в таблиці `cleaned_news` (відсутність колонки `link`, точний збіг кількості вставлених рядків за інтервал, відсутність порожніх `headline`/`category` та верхній регістр категорій).
+
+**Вибір механізму інтервалів у Airflow 3:**
+У Airflow 3 стандартні cron-рядки на кшталт `@monthly` більше не формують вікно даних (`data_interval_start == data_interval_end`). Для коректної пакетної обробки історичних місячних зрізів у DAG явно використано **`CronDataIntervalTimetable("@monthly", timezone="UTC")`** із модуля `airflow.timetables.interval` (із додатковою підстраховкою `_resolve_interval` на випадок ручного запуску без інтервалу).
+
+### Запуск пайплайну для конкретного часового інтервалу
+
+Щоб виконати ETL для одного календарного місяця (наприклад, січень 2012: `[2012-01-01, 2012-02-01)`), після підняття контейнерів (`docker compose up -d`) та зняття `news_etl_dag` із паузи в UI (`http://localhost:8080`) виконайте:
+
+```bash
+docker compose exec airflow airflow backfill create \
+  --dag-id news_etl_dag \
+  --from-date 2012-01-01T00:00:00Z \
+  --to-date 2012-01-02T00:00:00Z
+```
+
+Перевірка завантажених даних у PostgreSQL:
+
+```bash
+docker compose exec -T postgres sh -c 'psql -U $POSTGRES_USER -d $POSTGRES_DB -c "SELECT batch_month, COUNT(*) FROM cleaned_news GROUP BY batch_month ORDER BY batch_month;"'
+```
+
+### Доказ ідемпотентності завантаження
+
+Ідемпотентність реалізована у функції `load_batch` за патерном **delete-then-insert** в одній транзакції PostgreSQL: перед вставкою нових рядків виконується `DELETE FROM cleaned_news WHERE article_date >= :start AND article_date < :end`.
+
+Для перевірки інтервал за січень 2012 (`2012-01-01` – `2012-02-01`) було запущено двічі (первинний запуск та повторний перезапуск через **Clear Run** в UI Airflow):
+
+| Запуск | Інтервал даних | Кількість рядків у `cleaned_news` | Статус |
+| --- | --- | ---: | --- |
+| Запуск 1 (первинне завантаження) | `2012-01-01` .. `2012-02-01` | `331` | Успішно, створено батч `2012-01` |
+| Запуск 2 (повторний запуск того ж інтервалу) | `2012-01-01` .. `2012-02-01` | `331` | Ідемпотентно (`331 == 331`, дублікатів немає) |
+
+### Перевірка якості даних (Quality Gate) та скріншоти з Airflow UI
+
+**Як тестувалося падіння на «поганих» даних:**
+1. Оригінальний файл `data/raw/News_Category_Dataset_v3.json` тимчасово збережено в резервну копію та підмінено тестовим батчем із 5 записів за березень 2012 (`2012-03-15`), де поля `headline` та `category` навмисно заповнені значеннями `null`.
+2. Запущено DAG для інтервалу `2012-03-01` .. `2012-04-01`.
+3. Задача `extract` сформувала staging-паркет (`success`), після чого задача перевірки якості **`validate` впала (`failed`)** з винятком `ValueError: Колонка 'category' містить порожні значення (5 шт.), очікується 0%`.
+4. Наступні задачі (`transform`, `load`, `quality_check`) були заблоковані зі статусом `upstream_failed`, тому зіпсовані записи не потрапили в PostgreSQL (кількість рядків у `cleaned_news` залишилася незмінною — `331`), після чого оригінал датасету відновлено з перевіркою SHA-256.
+
+**Граф успішного запуску (`2012-01-01` .. `2012-02-01`):**
+
+![Успішний запуск ETL DAG в Airflow 3 (огляд)](docs/images/airflow_success_1.png)
+![Успішний запуск ETL DAG в Airflow 3 (деталі графа)](docs/images/airflow_success_2.png)
+
+**Граф запуску на «поганих» даних зі впалою перевіркою якості (`2012-03-01` .. `2012-04-01`):**
+
+![Падіння перевірки якості в Airflow 3 (огляд)](docs/images/airflow_failed_1.png)
+![Падіння перевірки якості в Airflow 3 (деталі графа)](docs/images/airflow_failed_2.png)

@@ -53,6 +53,45 @@ services:
         aws --endpoint-url http://minio:9000 s3 mb s3://mlflow-artifacts || true
         echo 'Buckets created successfully!'
 
+  airflow:
+    # Збираємо контейнер із нашого docker/airflow/Dockerfile
+    build:
+      context: ./docker/airflow
+    container_name: mlops_airflow
+    restart: unless-stopped
+    # Не запускати Airflow, поки PostgreSQL не пройде healthcheck (pg_isready)
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      # LocalExecutor — задачі виконуються паралельно прямо в цьому контейнері (без окремого Redis/Celery)
+      AIRFLOW__CORE__EXECUTOR: LocalExecutor
+      # Не засмічувати UI десятками навчальних прикладів DAG-ів
+      AIRFLOW__CORE__LOAD_EXAMPLES: "False"
+      # ВАЖЛИВО: нові DAG-и створюються на паузі.
+      # Інакше Airflow спробує сам запустити поточний місяць 2026 року, а в HuffPost дані до 2022!
+      AIRFLOW__CORE__DAGS_ARE_PAUSED_AT_CREATION: "True"
+      # Для локального Docker: пускати в UI на localhost:8080 одразу як адміна без генерації випадкових паролів
+      AIRFLOW__CORE__SIMPLE_AUTH_MANAGER_ALL_ADMINS: "True"
+      # Нова настройка Airflow 3: адреса внутрішнього Execution API, через який задачі звітують про статус
+      AIRFLOW__CORE__EXECUTION_API_SERVER_URL: http://localhost:8080/execution/
+      # Куди Airflow зберігає СВОЇ метадані (база 'airflow' всередині контейнера 'postgres')
+      AIRFLOW__DATABASE__SQL_ALCHEMY_CONN: postgresql+psycopg2://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/airflow
+      # Наша власна змінна: куди наш ETL писатиме очищені новини (база 'news_warehouse')
+      NEWS_DB_URL: postgresql+psycopg2://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}
+      # Щоб Airflow бачив наші Python-модулі з папки src/news_classifier/
+      PYTHONPATH: /opt/airflow/src
+    ports:
+      # Веб-інтерфейс Airflow 3 буде доступний у браузері на http://localhost:8080
+      - "8080:8080"
+    volumes:
+      # Прокидаємо локальні папки всередину контейнера (зміни в коді підхоплюються без перезбірки Docker!)
+      - ./dags:/opt/airflow/dags
+      - ./src:/opt/airflow/src
+      - ./data:/opt/airflow/data
+    # Запуск усіх процесів Airflow 3 (api-server, scheduler, dag-processor) + міграція БД
+    command: standalone
+
 volumes:
   postgres_data:
   minio_data:
