@@ -35,6 +35,13 @@ POSTGRES_DB=news_warehouse
 MINIO_ROOT_USER=admin
 MINIO_ROOT_PASSWORD=admin_local_pass
 
+# MLflow Tracking Server
+MLFLOW_TRACKING_URI=http://localhost:5000
+MLFLOW_S3_ENDPOINT_URL=http://localhost:9000
+AWS_ACCESS_KEY_ID=admin
+AWS_SECRET_ACCESS_KEY=admin_local_pass
+AWS_DEFAULT_REGION=us-east-1
+
 
 ===== FILE: .github/workflows/ci.yml =====
 
@@ -307,6 +314,50 @@ uv run python scripts/demo_feast_pit.py
 | ML Baseline (TF-IDF + Feast + LogReg) | Test (2016) | **0.3493** | 0.5735 | 0.5533 |
 
 
+## Трекінг експериментів (MLflow), Model Registry та відтворюваність
+
+Сервер трекінгу **MLflow** (`http://localhost:5000`) із **PostgreSQL** (`mlflow`) як backend store та **MinIO** (`http://localhost:9000`, консоль `http://localhost:9001`, бакет `mlflow-artifacts`) як S3-сховищем артефактів піднімається через Docker Compose:
+
+```bash
+docker compose up -d --build
+```
+
+### Запуск експериментів та реєстрація `@champion`
+
+```bash
+uv run python scripts/train_mlflow.py
+```
+
+Кожен запуск логує гіперпараметри (`c_reg`, `max_features`, `ngram_range`, `feature_version`), метрики (`train_*`, `val_*`, `test_*`), серіалізований `sklearn` Pipeline та ідентифікатори походження (**lineage**):
+- **Модель у Model Registry:** `news-category-classifier` (версія `1`, аліас **`champion`**)
+- **DVC Data Hash (`data/raw/News_Category_Dataset_v3.json.dvc`):** `bcd4791916daeac3fa5dc76786dd8bd5`
+- **Git Commit SHA:** `1dec4e0bf46948eb92ab69eb1e79f9cb607bbaca`
+- **Champion Run ID:** `3a8bb6ad278e48f8947ef7edf0ffa4d8`
+- **Референсна метрика (`test_macro_f1`):** `0.3493` (`val_macro_f1`: `0.3971`)
+
+### Відтворення запуску за ідентифікаторами походження
+
+Допустима похибка відтворення метрики (`tolerance`): **`±0.005`** за `test_macro_f1`.
+
+Відтворення за Run ID (скрипт зчитує `dvc_data_hash`, `git_commit_sha` та параметри з MLflow, звіряє дані через DVC і логує контрольний запуск):
+
+```bash
+uv run python scripts/reproduce_run.py --run-id 3a8bb6ad278e48f8947ef7edf0ffa4d8 --tolerance 0.005
+```
+
+Або напряму за хешем даних та хешем коміту:
+
+```bash
+uv run python scripts/reproduce_run.py \
+  --data-hash bcd4791916daeac3fa5dc76786dd8bd5 \
+  --git-commit 1dec4e0bf46948eb92ab69eb1e79f9cb607bbaca \
+  --c-reg 2.0 \
+  --max-features 25000 \
+  --expected-macro-f1 0.3493 \
+  --tolerance 0.005
+```
+
+
 ===== FILE: dags/news_etl_dag.py =====
 
 """Airflow 3 monthly ETL DAG for HuffPost News Classification."""
@@ -547,6 +598,30 @@ services:
       - ./data:/opt/airflow/data
     # Запуск усіх процесів Airflow 3 (api-server, scheduler, dag-processor) + міграція БД
     command: standalone
+  mlflow:
+    build:
+      context: ./docker/mlflow
+    container_name: mlops_mlflow
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+      minio-init:
+        condition: service_completed_successfully
+    environment:
+      MLFLOW_S3_ENDPOINT_URL: http://minio:9000
+      AWS_ACCESS_KEY_ID: ${MINIO_ROOT_USER}
+      AWS_SECRET_ACCESS_KEY: ${MINIO_ROOT_PASSWORD}
+      AWS_DEFAULT_REGION: us-east-1
+    command: >
+      mlflow server
+      --host 0.0.0.0
+      --port 5000
+      --backend-store-uri postgresql+psycopg2://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/mlflow
+      --artifacts-destination s3://mlflow-artifacts/
+      --serve-artifacts
+    ports:
+      - "5000:5000"
 
 volumes:
   postgres_data:
@@ -566,6 +641,19 @@ RUN pip install --no-cache-dir \
     pyarrow \
     psycopg2-binary \
     sqlalchemy
+
+
+===== FILE: docker/mlflow/Dockerfile =====
+
+FROM python:3.12-slim
+
+RUN pip install --no-cache-dir \
+    "mlflow>=2.16,<3.0" \
+    "sqlalchemy>=2.0,<2.1" \
+    "psycopg2-binary>=2.9" \
+    "boto3>=1.34"
+
+EXPOSE 5000
 
 
 ===== FILE: docker/postgres/init.sql =====
@@ -979,8 +1067,11 @@ description = "End-to-end MLOps system for dynamic news article classification w
 readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [
+    "boto3>=1.43.117",
     "dvc[s3]>=3.67.1",
     "feast>=0.68.0",
+    "mlflow>=2.16,<3.0",
+    "pyyaml>=6.0.4",
     "scikit-learn>=1.9.1",
 ]
 
@@ -1077,6 +1168,268 @@ def main() -> None:
 
     print("\n=== 3. Результат Feast get_historical_features (повернуто рядок t1) ===")
     print(pit_df.to_string(index=False))
+
+
+if __name__ == "__main__":
+    main()
+
+
+===== FILE: scripts/reproduce_run.py =====
+
+"""Скрипт відтворення ML-запуску за ідентифікаторами походження (Run ID або DVC hash + Git SHA).
+
+Виконує:
+1. Отримання цільових параметрів, хешу даних (DVC) та референсної метрики з MLflow Run
+   або з аргументів командного рядка.
+2. Відновлення потрібної версії датасету через DVC (minio або публічний dagshub) + перевірку MD5.
+3. Повторне навчання моделі з тими самими гіперпараметрами та логування запуску в MLflow.
+4. Перевірку відтворюваності: |actual_test_macro_f1 - expected_test_macro_f1| <= tolerance.
+"""
+
+from __future__ import annotations
+
+import argparse
+import subprocess
+import sys
+from pathlib import Path
+
+import mlflow
+from mlflow.tracking import MlflowClient
+
+PROJECT_ROOT = Path(__file__).resolve().parent.parent
+SRC_DIR = PROJECT_ROOT / "src"
+if str(SRC_DIR) not in sys.path:
+    sys.path.insert(0, str(SRC_DIR))
+
+from news_classifier.modeling import (  # noqa: E402
+    CATEGORICAL_COLS,
+    NUMERIC_COLS,
+    TEXT_COL,
+    attach_feast_features,
+    build_ml_pipeline,
+    evaluate_predictions,
+    impute_author_fallbacks,
+    load_cleaned_news,
+    split_by_time,
+)
+from news_classifier.tracking import (  # noqa: E402
+    DEFAULT_EXPERIMENT_NAME,
+    compute_file_md5,
+    configure_mlflow_env,
+    get_dvc_data_hash,
+    get_git_lineage,
+)
+
+RAW_DATA_PATH = PROJECT_ROOT / "data" / "raw" / "News_Category_Dataset_v3.json"
+DVC_FILE_PATH = PROJECT_ROOT / "data" / "raw" / "News_Category_Dataset_v3.json.dvc"
+FEATURE_REPO_DIR = PROJECT_ROOT / "feature_repo"
+PARQUET_PATH = PROJECT_ROOT / "data" / "features" / "author_features.parquet"
+
+
+def parse_args() -> argparse.Namespace:
+    """Розбирає аргументи командного рядка для відтворення експерименту."""
+    parser = argparse.ArgumentParser(
+        description="Відтворення запуску навчання за Run ID або за DVC-хешем даних та Git SHA."
+    )
+    parser.add_argument(
+        "--run-id",
+        type=str,
+        default="",
+        help="Ідентифікатор запуску MLflow, який потрібно відтворити.",
+    )
+    parser.add_argument(
+        "--data-hash",
+        type=str,
+        default="",
+        help="Очікуваний DVC MD5-хеш датасету.",
+    )
+    parser.add_argument(
+        "--git-commit",
+        type=str,
+        default="",
+        help="Очікуваний Git commit SHA коду.",
+    )
+    parser.add_argument(
+        "--c-reg",
+        type=float,
+        default=None,
+        help="Коефіцієнт регуляризації LogisticRegression (якщо не задано --run-id).",
+    )
+    parser.add_argument(
+        "--max-features",
+        type=int,
+        default=None,
+        help="Розмір словника TF-IDF (якщо не задано --run-id).",
+    )
+    parser.add_argument(
+        "--expected-macro-f1",
+        type=float,
+        default=None,
+        help="Очікуване значення test_macro_f1 для перевірки похибки.",
+    )
+    parser.add_argument(
+        "--tolerance",
+        type=float,
+        default=0.005,
+        help="Максимально допустиме відхилення метрики (за замовчуванням 0.005).",
+    )
+    return parser.parse_args()
+
+
+def _restore_dvc_dataset() -> None:
+    """Підтягує датасет із дефолтного remote (minio) або публічного dagshub та робить checkout."""
+    if not DVC_FILE_PATH.exists():
+        return
+
+    pull_res = subprocess.run(
+        [sys.executable, "-m", "dvc", "pull", str(DVC_FILE_PATH)],
+        cwd=str(PROJECT_ROOT),
+        check=False,
+    )
+    if pull_res.returncode != 0 and not RAW_DATA_PATH.exists():
+        subprocess.run(
+            [sys.executable, "-m", "dvc", "pull", "-r", "dagshub", str(DVC_FILE_PATH)],
+            cwd=str(PROJECT_ROOT),
+            check=False,
+        )
+
+    subprocess.run(
+        [sys.executable, "-m", "dvc", "checkout", str(DVC_FILE_PATH)],
+        cwd=str(PROJECT_ROOT),
+        check=True,
+    )
+
+
+def main() -> None:
+    """Запускає процедуру відтворення навчання та валідації метрики."""
+    args = parse_args()
+    configure_mlflow_env(PROJECT_ROOT)
+    client = MlflowClient()
+
+    expected_data_hash = args.data_hash
+    expected_git_sha = args.git_commit
+    c_reg = args.c_reg if args.c_reg is not None else 0.5
+    max_features = args.max_features if args.max_features is not None else 30000
+    expected_f1 = args.expected_macro_f1
+
+    if args.run_id:
+        run_info = client.get_run(args.run_id)
+        params = run_info.data.params
+        metrics = run_info.data.metrics
+        tags = run_info.data.tags
+
+        expected_data_hash = expected_data_hash or params.get(
+            "dvc_data_hash", tags.get("dvc_data_hash", "")
+        )
+        expected_git_sha = expected_git_sha or params.get(
+            "git_commit_sha", tags.get("git_commit_sha", "")
+        )
+        if args.c_reg is None and "c_reg" in params:
+            c_reg = float(params["c_reg"])
+        if args.max_features is None and "max_features" in params:
+            max_features = int(params["max_features"])
+        if expected_f1 is None and "test_macro_f1" in metrics:
+            expected_f1 = float(metrics["test_macro_f1"])
+
+    current_git_sha, _ = get_git_lineage(PROJECT_ROOT)
+    if expected_git_sha and not current_git_sha.startswith(expected_git_sha[:7]):
+        print(
+            f"[WARN] Поточний HEAD ({current_git_sha[:7]}) відрізняється від цільового "
+            f"коміту ({expected_git_sha[:7]}). Підтягуємо .dvc-файл із потрібного коміту..."
+        )
+        subprocess.run(
+            [
+                "git",
+                "checkout",
+                expected_git_sha,
+                "--",
+                "data/raw/News_Category_Dataset_v3.json.dvc",
+            ],
+            cwd=str(PROJECT_ROOT),
+            check=False,
+        )
+
+    print("1. Відновлення потрібної версії даних через DVC (dvc pull + dvc checkout)...")
+    _restore_dvc_dataset()
+
+    actual_data_hash = get_dvc_data_hash(RAW_DATA_PATH)
+    disk_md5 = compute_file_md5(RAW_DATA_PATH)
+    if expected_data_hash and (
+        actual_data_hash != expected_data_hash or disk_md5 != expected_data_hash
+    ):
+        raise RuntimeError(
+            f"Невідповідність версії даних! Очікувався MD5={expected_data_hash}, "
+            f"на диску MD5={disk_md5}."
+        )
+    print(f"   Версію даних підтверджено: MD5={disk_md5}")
+
+    print("2. Підготовка ознак і запуск повторного навчання...")
+    raw_df = load_cleaned_news(RAW_DATA_PATH)
+    df = attach_feast_features(
+        raw_df,
+        feature_repo_dir=FEATURE_REPO_DIR,
+        parquet_path=PARQUET_PATH,
+    )
+    train_df, val_df, test_df = split_by_time(df)
+    train_df, val_df, test_df = impute_author_fallbacks(train_df, val_df, test_df)
+
+    feature_cols = [TEXT_COL, *NUMERIC_COLS, *CATEGORICAL_COLS]
+    X_train, y_train = train_df[feature_cols], train_df["category"]
+    X_val, y_val = val_df[feature_cols], val_df["category"]
+    X_test, y_test = test_df[feature_cols], test_df["category"]
+
+    mlflow.set_experiment(DEFAULT_EXPERIMENT_NAME)
+    with mlflow.start_run(run_name=f"reproduce-{disk_md5[:8]}") as repro_run:
+        pipeline = build_ml_pipeline(max_features=max_features, c_reg=c_reg)
+        pipeline.fit(X_train, y_train)
+
+        val_m = evaluate_predictions(y_val, pipeline.predict(X_val))
+        test_m = evaluate_predictions(y_test, pipeline.predict(X_test))
+
+        mlflow.log_params(
+            {
+                "model_type": "LogisticRegression",
+                "c_reg": c_reg,
+                "max_features": max_features,
+                "dvc_data_hash": disk_md5,
+                "git_commit_sha": expected_git_sha or current_git_sha,
+                "reproduced_from_run_id": args.run_id or "manual",
+            }
+        )
+        mlflow.log_metrics(
+            {
+                "val_macro_f1": val_m["macro_f1"],
+                "val_weighted_f1": val_m["weighted_f1"],
+                "val_accuracy": val_m["accuracy"],
+                "test_macro_f1": test_m["macro_f1"],
+                "test_weighted_f1": test_m["weighted_f1"],
+                "test_accuracy": test_m["accuracy"],
+            }
+        )
+        mlflow.set_tags(
+            {
+                "dvc_data_hash": disk_md5,
+                "git_commit_sha": expected_git_sha or current_git_sha,
+                "run_type": "reproduction",
+            }
+        )
+
+        actual_f1 = test_m["macro_f1"]
+        print(f"3. Залоговано відтворений запуск: run_id={repro_run.info.run_id}")
+        print(f"   Отриманий Test Macro-F1: {actual_f1:.4f}")
+
+        if expected_f1 is not None:
+            diff = abs(actual_f1 - expected_f1)
+            print(
+                f"   Очікуваний Test Macro-F1: {expected_f1:.4f} | "
+                f"Відхилення: {diff:.4f} (допуск <= {args.tolerance:.4f})"
+            )
+            if diff > args.tolerance:
+                raise SystemExit(
+                    f"[FAIL] Метрика вийшла за межі допустимої похибки "
+                    f"({diff:.4f} > {args.tolerance:.4f})!"
+                )
+            print("[PASS] Відтворюваність підтверджено в межах допустимої похибки!")
 
 
 if __name__ == "__main__":
@@ -1210,6 +1563,197 @@ def main() -> None:
             f"| {model_name} | {split_name} "
             f"| {macro_str} | {metrics['weighted_f1']:.4f} | {metrics['accuracy']:.4f} |"
         )
+
+
+if __name__ == "__main__":
+    main()
+
+
+===== FILE: scripts/train_mlflow.py =====
+
+"""Трекінг серії ML-експериментів у MLflow та реєстрація champion-моделі з lineage.
+
+Запускає 3 конфігурації TF-IDF + Feast + LogisticRegression на часовому розбитті
+без витоку даних, логує параметри, метрики, артефакти моделі, DVC-хеш даних та
+Git commit SHA у MLflow Server, після чого реєструє найкращу модель за val_macro_f1
+у Model Registry з тегами походження та аліасом 'champion'.
+"""
+
+from __future__ import annotations
+
+import json
+import sys
+from pathlib import Path
+
+import mlflow
+import mlflow.sklearn
+
+PROJECT_ROOT = Path(__file__).resolve().parent.parent
+SRC_DIR = PROJECT_ROOT / "src"
+if str(SRC_DIR) not in sys.path:
+    sys.path.insert(0, str(SRC_DIR))
+
+from news_classifier.modeling import (  # noqa: E402
+    CATEGORICAL_COLS,
+    NUMERIC_COLS,
+    TEXT_COL,
+    attach_feast_features,
+    build_ml_pipeline,
+    evaluate_predictions,
+    impute_author_fallbacks,
+    load_cleaned_news,
+    split_by_time,
+)
+from news_classifier.tracking import (  # noqa: E402
+    DEFAULT_EXPERIMENT_NAME,
+    REGISTERED_MODEL_NAME,
+    configure_mlflow_env,
+    get_dvc_data_hash,
+    get_git_lineage,
+    register_champion_model,
+)
+
+RAW_DATA_PATH = PROJECT_ROOT / "data" / "raw" / "News_Category_Dataset_v3.json"
+FEATURE_REPO_DIR = PROJECT_ROOT / "feature_repo"
+PARQUET_PATH = PROJECT_ROOT / "data" / "features" / "author_features.parquet"
+SUMMARY_OUT_PATH = PROJECT_ROOT / "data" / "processed" / "mlflow_runs_summary.json"
+
+EXPERIMENT_CONFIGS: list[dict[str, float | int | str]] = [
+    {"run_name": "logreg-c2.0-vocab25k", "c_reg": 2.0, "max_features": 25000},
+    {"run_name": "logreg-c0.5-vocab30k", "c_reg": 0.5, "max_features": 30000},
+    {"run_name": "logreg-c1.0-vocab30k", "c_reg": 1.0, "max_features": 30000},
+]
+
+
+def main() -> None:
+    """Виконує серію запусків у MLflow і реєструє найкращу модель як champion."""
+    tracking_uri = configure_mlflow_env(PROJECT_ROOT)
+    mlflow.set_experiment(DEFAULT_EXPERIMENT_NAME)
+
+    dvc_hash = get_dvc_data_hash(RAW_DATA_PATH)
+    git_sha, is_dirty = get_git_lineage(PROJECT_ROOT)
+
+    print(f"MLflow Tracking URI: {tracking_uri}")
+    print(f"Lineage -> dvc_data_hash={dvc_hash} | git_commit_sha={git_sha} (dirty={is_dirty})")
+
+    raw_df = load_cleaned_news(RAW_DATA_PATH)
+    df = attach_feast_features(
+        raw_df,
+        feature_repo_dir=FEATURE_REPO_DIR,
+        parquet_path=PARQUET_PATH,
+    )
+    train_df, val_df, test_df = split_by_time(df)
+    train_df, val_df, test_df = impute_author_fallbacks(train_df, val_df, test_df)
+
+    feature_cols = [TEXT_COL, *NUMERIC_COLS, *CATEGORICAL_COLS]
+    X_train, y_train = train_df[feature_cols], train_df["category"]
+    X_val, y_val = val_df[feature_cols], val_df["category"]
+    X_test, y_test = test_df[feature_cols], test_df["category"]
+
+    best_run_id = ""
+    best_val_f1 = -1.0
+    best_metrics: dict[str, float] = {}
+    all_runs: list[dict[str, object]] = []
+
+    for cfg in EXPERIMENT_CONFIGS:
+        run_name = str(cfg["run_name"])
+        c_reg = float(cfg["c_reg"])
+        max_features = int(cfg["max_features"])
+
+        print(f"\n--- Запуск експерименту: {run_name} (C={c_reg}, max_features={max_features}) ---")
+        with mlflow.start_run(run_name=run_name) as run:
+            pipeline = build_ml_pipeline(max_features=max_features, c_reg=c_reg)
+            pipeline.fit(X_train, y_train)
+
+            train_m = evaluate_predictions(y_train, pipeline.predict(X_train))
+            val_m = evaluate_predictions(y_val, pipeline.predict(X_val))
+            test_m = evaluate_predictions(y_test, pipeline.predict(X_test))
+
+            params = {
+                "model_type": "LogisticRegression",
+                "c_reg": c_reg,
+                "max_features": max_features,
+                "ngram_range": "(1, 2)",
+                "class_weight": "balanced",
+                "feature_version": "v1",
+                "train_period": "2012-01-01..2014-12-31",
+                "val_period": "2015-01-01..2015-12-31",
+                "test_period": "2016-01-01..2016-12-31",
+                "dvc_data_hash": dvc_hash,
+                "git_commit_sha": git_sha,
+            }
+            metrics = {
+                "train_macro_f1": train_m["macro_f1"],
+                "train_weighted_f1": train_m["weighted_f1"],
+                "train_accuracy": train_m["accuracy"],
+                "val_macro_f1": val_m["macro_f1"],
+                "val_weighted_f1": val_m["weighted_f1"],
+                "val_accuracy": val_m["accuracy"],
+                "test_macro_f1": test_m["macro_f1"],
+                "test_weighted_f1": test_m["weighted_f1"],
+                "test_accuracy": test_m["accuracy"],
+            }
+            tags = {
+                "dvc_data_hash": dvc_hash,
+                "git_commit_sha": git_sha,
+                "git_short_sha": git_sha[:7],
+                "git_dirty": str(is_dirty).lower(),
+                "feature_version": "v1",
+            }
+
+            mlflow.log_params(params)
+            mlflow.log_metrics(metrics)
+            mlflow.set_tags(tags)
+            mlflow.sklearn.log_model(sk_model=pipeline, artifact_path="model")
+
+            run_id = run.info.run_id
+            print(
+                f"   run_id={run_id} | val_macro_f1={metrics['val_macro_f1']:.4f} "
+                f"| test_macro_f1={metrics['test_macro_f1']:.4f}"
+            )
+
+            all_runs.append(
+                {
+                    "run_id": run_id,
+                    "run_name": run_name,
+                    "params": params,
+                    "metrics": metrics,
+                }
+            )
+            if metrics["val_macro_f1"] > best_val_f1:
+                best_val_f1 = metrics["val_macro_f1"]
+                best_run_id = run_id
+                best_metrics = metrics
+
+    version = register_champion_model(
+        run_id=best_run_id,
+        dvc_data_hash=dvc_hash,
+        git_commit_sha=git_sha,
+        metrics=best_metrics,
+    )
+
+    summary = {
+        "registered_model": REGISTERED_MODEL_NAME,
+        "alias": "champion",
+        "champion_version": version,
+        "champion_run_id": best_run_id,
+        "dvc_data_hash": dvc_hash,
+        "git_commit_sha": git_sha,
+        "champion_metrics": best_metrics,
+        "runs": all_runs,
+    }
+    SUMMARY_OUT_PATH.parent.mkdir(parents=True, exist_ok=True)
+    SUMMARY_OUT_PATH.write_text(json.dumps(summary, indent=2), encoding="utf-8")
+
+    print("\n=== Реєстрація моделі завершена ===")
+    print(f"Model: {REGISTERED_MODEL_NAME} | Version: {version} | Alias: @champion")
+    print(f"Champion Run ID: {best_run_id}")
+    print(f"DVC Data Hash:   {dvc_hash}")
+    print(f"Git Commit SHA:  {git_sha}")
+    print(
+        f"Test Macro-F1:   {best_metrics['test_macro_f1']:.4f} "
+        f"(Val Macro-F1: {best_metrics['val_macro_f1']:.4f})"
+    )
 
 
 if __name__ == "__main__":
@@ -2258,3 +2802,126 @@ def evaluate_predictions(y_true: pd.Series, y_pred: np.ndarray) -> dict[str, flo
         ),
         "accuracy": round(float(accuracy_score(y_true, y_pred)), 4),
     }
+
+
+===== FILE: src/news_classifier/tracking.py =====
+
+"""Утиліти для трекінгу експериментів у MLflow, відстеження lineage та Model Registry.
+
+Забезпечує автоматичне отримання ідентифікаторів походження (DVC MD5-хешу даних
+та Git commit SHA коду), налаштування підключення до MLflow Tracking Server
+і реєстрацію найкращої версії моделі під аліасом 'champion'.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import os
+import subprocess
+from pathlib import Path
+
+import mlflow
+import yaml
+from mlflow.tracking import MlflowClient
+
+REGISTERED_MODEL_NAME = "news-category-classifier"
+DEFAULT_TRACKING_URI = "http://localhost:5000"
+DEFAULT_EXPERIMENT_NAME = "news-category-classification"
+
+
+def configure_mlflow_env(project_root: Path) -> str:
+    """Налаштовує змінні середовища для підключення до MLflow та MinIO S3 із .env."""
+    dotenv_path = project_root / ".env"
+    if dotenv_path.exists():
+        for line in dotenv_path.read_text(encoding="utf-8").splitlines():
+            stripped = line.strip()
+            if not stripped or stripped.startswith("#") or "=" not in stripped:
+                continue
+            key, val = stripped.split("=", 1)
+            os.environ.setdefault(key.strip(), val.strip().strip('"').strip("'"))
+
+    tracking_uri = os.environ.setdefault("MLFLOW_TRACKING_URI", DEFAULT_TRACKING_URI)
+    os.environ.setdefault("MLFLOW_S3_ENDPOINT_URL", "http://localhost:9000")
+
+    minio_user = os.environ.get("MINIO_ROOT_USER", "admin")
+    minio_pass = os.environ.get("MINIO_ROOT_PASSWORD", "admin_local_pass")
+    os.environ.setdefault("AWS_ACCESS_KEY_ID", minio_user)
+    os.environ.setdefault("AWS_SECRET_ACCESS_KEY", minio_pass)
+    os.environ.setdefault("AWS_DEFAULT_REGION", "us-east-1")
+
+    mlflow.set_tracking_uri(tracking_uri)
+    return tracking_uri
+
+
+def compute_file_md5(file_path: Path) -> str:
+    """Обчислює MD5-хеш файлу потоково без завантаження всього файлу в пам'ять."""
+    hasher = hashlib.md5()
+    with file_path.open("rb") as f_obj:
+        for chunk in iter(lambda: f_obj.read(1024 * 1024), b""):
+            hasher.update(chunk)
+    return hasher.hexdigest()
+
+
+def get_dvc_data_hash(raw_data_path: Path) -> str:
+    """Зчитує DVC MD5-хеш із .dvc-файлу або обчислює MD5 напряму як резервний варіант."""
+    dvc_file = raw_data_path.with_suffix(raw_data_path.suffix + ".dvc")
+    if dvc_file.exists():
+        meta = yaml.safe_load(dvc_file.read_text(encoding="utf-8")) or {}
+        outs = meta.get("outs", [])
+        if outs and isinstance(outs[0], dict) and "md5" in outs[0]:
+            return str(outs[0]["md5"])
+    return compute_file_md5(raw_data_path)
+
+
+def get_git_lineage(project_root: Path) -> tuple[str, bool]:
+    """Повертає повний Git commit SHA поточного коміту та ознаку наявності незакомічених змін."""
+    try:
+        sha = subprocess.check_output(
+            ["git", "rev-parse", "HEAD"],
+            cwd=str(project_root),
+            text=True,
+        ).strip()
+        dirty_out = subprocess.check_output(
+            ["git", "status", "--porcelain"],
+            cwd=str(project_root),
+            text=True,
+        ).strip()
+        return sha, bool(dirty_out)
+    except Exception:
+        return "unknown", True
+
+
+def register_champion_model(
+    run_id: str,
+    dvc_data_hash: str,
+    git_commit_sha: str,
+    metrics: dict[str, float],
+    model_name: str = REGISTERED_MODEL_NAME,
+    alias: str = "champion",
+) -> str:
+    """Реєструє модель із вказаного запуску в Model Registry, додає теги lineage та аліас."""
+    model_uri = f"runs:/{run_id}/model"
+    mv = mlflow.register_model(model_uri=model_uri, name=model_name)
+
+    client = MlflowClient()
+    tags = {
+        "dvc_data_hash": dvc_data_hash,
+        "git_commit_sha": git_commit_sha,
+        "feature_version": "v1",
+        "val_macro_f1": f"{metrics['val_macro_f1']:.4f}",
+        "test_macro_f1": f"{metrics['test_macro_f1']:.4f}",
+    }
+    for tag_key, tag_val in tags.items():
+        client.set_model_version_tag(
+            name=model_name,
+            version=str(mv.version),
+            key=tag_key,
+            value=tag_val,
+        )
+
+    client.set_registered_model_alias(
+        name=model_name,
+        alias=alias,
+        version=str(mv.version),
+    )
+    return str(mv.version)
