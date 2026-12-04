@@ -1,0 +1,2260 @@
+﻿
+===== FILE: .dvc/.gitignore =====
+
+/config.local
+/tmp
+/cache
+
+
+===== FILE: .dvc/config =====
+
+[core]
+    remote = minio
+['remote "minio"']
+    url = s3://dvc-storage
+    endpointurl = http://localhost:9000
+['remote "dagshub"']
+    url = https://dagshub.com/Aln1ko/mlops_task.dvc
+
+
+===== FILE: .dvcignore =====
+
+# Add patterns of files dvc should ignore, which could improve
+# the performance. Learn more at
+# https://dvc.org/doc/user-guide/dvcignore
+
+
+===== FILE: .env.example =====
+
+# PostgreSQL
+POSTGRES_USER=student
+POSTGRES_PASSWORD=student_local_pass
+POSTGRES_DB=news_warehouse
+
+# MinIO (локальний S3)
+MINIO_ROOT_USER=admin
+MINIO_ROOT_PASSWORD=admin_local_pass
+
+
+===== FILE: .github/workflows/ci.yml =====
+
+name: CI
+
+on:
+  push:
+    branches: ["main", "master"]
+  pull_request:
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+
+      - name: Install dependencies
+        run: uv sync --locked
+
+      - name: Run linter via Makefile
+        run: make lint
+
+
+===== FILE: .gitignore =====
+
+# Python / uv
+__pycache__/
+*.py[cod]
+.venv/
+.ruff_cache/
+
+# Secrets & local config
+.env
+.env.*
+!.env.example
+
+# Data & artifacts (для майбутніх лаб)
+data/processed/
+data/features/
+mlruns/
+*.parquet
+# *.json
+!pyproject.toml
+
+*.docx
+*.zip
+
+
+===== FILE: .pre-commit-config.yaml =====
+
+repos:
+  - repo: https://github.com/pre-commit/pre-commit-hooks
+    rev: v5.0.0
+    hooks:
+      - id: trailing-whitespace
+      - id: end-of-file-fixer
+      - id: check-yaml
+      - id: check-toml
+      - id: check-added-large-files
+        args: ["--maxkb=5000"]
+
+  - repo: https://github.com/astral-sh/ruff-pre-commit
+    rev: v0.9.6
+    hooks:
+      - id: ruff
+        args: [--fix]
+      - id: ruff-format
+
+
+===== FILE: .python-version =====
+
+3.12
+
+
+===== FILE: Makefile =====
+
+.PHONY: setup lint format
+
+setup:
+	uv sync --locked
+	uv run pre-commit install
+
+lint:
+	uv run ruff check .
+	uv run ruff format --check .
+
+format:
+	uv run ruff check --fix .
+	uv run ruff format .
+
+
+===== FILE: README.md =====
+
+# Dynamic News Classification System (MLOps)
+
+Новинні платформи та медіаагрегатори щодня публікують тисячі нових статей, які потрібно оперативно розподіляти за тематичними рубриками для коректної навігації читачів і роботи рекомендаційних систем. Ручна категоризація погано масштабується, а статичні правила швидко застарівають через постійну появу нових подій, термінів і змін у мові новин (concept та data drift). У межах цього проєкту проєктується та реалізується наскрізна MLOps-система динамічної класифікації новин, яка автоматично визначає рубрику статті на основі її тексту та історичних ознак авторів. Для адаптації до нових тем і порівняння підходів система доповнюється LLM-компонентом із пошуком по базі новинних текстів (RAG). Бажаним результатом є надійна автоматична класифікація новин із контрольованою якістю, автоматичним виявленням дрифту даних та повною відтворюваністю всього життєвого циклу моделі — від збору даних до сервінгу в Kubernetes.
+
+AI tools used: Google Gemini (архітектурне обговорення, FinOps-аналіз AWS, оформлення Mermaid-діаграм і шаблонів конфігурації репозиторію).
+
+## Швидкий старт
+
+```bash
+make setup
+make lint
+```
+
+## Lab 1 — Maturity Scorecard
+
+| Вимога Lab 1 | Статус | Артефакт / Підтвердження |
+| --- | --- | --- |
+| Вибір кейсу та датасету з чеклістом (4 пункти) | Виконано | [`docs/design.md` (розділ 5.2)](docs/design.md) |
+| Повний дизайн-документ (розділи 1–7 без пропусків) | Виконано | [`docs/design.md`](docs/design.md) |
+| 3-рівневі метрики успіху та 7 NFR | Виконано | [`docs/design.md` (розділи 3–4)](docs/design.md) |
+| Постановка ML-задачі, таблиця фіч (serving time), HITL | Виконано | [`docs/design.md` (розділ 5)](docs/design.md) |
+| 3 архітектурні діаграми (Context, 7-Layer із 3 точками, Local vs Cloud) | Виконано | [`docs/design.md` (розділ 6.1)](docs/design.md) |
+| Технічний стек, безпека, моніторинг, контракти та ризики | Виконано | [`docs/design.md` (розділи 6.2–6.9)](docs/design.md) |
+| Оцінка вартості в хмарі (AWS Pricing Calculator: Enterprise vs Lean) | Виконано | [`docs/design.md` (розділ 6.7)](docs/design.md) |
+| Зафіксоване Python-оточення (`uv`) | Виконано | [`pyproject.toml`](pyproject.toml), [`uv.lock`](uv.lock) |
+| Автоматизація команд (`make setup`, `make lint`) | Виконано | [`Makefile`](Makefile) |
+| Локальна перевірка перед комітом (`pre-commit` + `ruff`) | Виконано | [`.pre-commit-config.yaml`](.pre-commit-config.yaml) |
+| CI-пайплайн на GitHub Actions (лінт на кожен `push`) | Виконано | [`.github/workflows/ci.yml`](.github/workflows/ci.yml) |
+
+
+## Версіонування даних (DVC) та локальна інфраструктура
+
+### Типи remote-сховищ
+
+У проєкті налаштовано два DVC remote-сховища (публічна конфігурація зафіксована у `.dvc/config`, облікові дані для запису зберігаються виключно локально у `.dvc/config.local` і не комітяться в Git):
+
+| Remote | Тип сховища | URL / Призначення |
+| --- | --- | --- |
+| `dagshub` | Публічний HTTPS DVC remote (**DagsHub**) | `https://dagshub.com/Aln1ko/mlops_task.dvc` — публічне сховище для завантаження даних на чистому клоні без авторизації |
+| `minio` *(default)* | Локальне S3-сумісне сховище (**MinIO / Silo** у Docker) | `s3://dvc-storage` (`http://localhost:9000`) — локальний S3-стенд для розробки |
+
+### Завантаження даних на чистому клоні репозиторію
+
+Для відтворення даних достатньо встановити залежності та виконати `dvc pull` із публічного remote (авторизація та запуск локального Docker для цього кроку не потрібні):
+
+```bash
+uv sync
+uv run dvc pull -r dagshub
+```
+
+### Контрольні суми (Checksums)
+
+| Файл | Розмір (байт) | SHA-256 | MD5 (DVC) |
+| --- | --- | --- | --- |
+| `data/raw/News_Category_Dataset_v3.json` | `87295572` | `2CFC51FA4A82A96ECBE251FA383737AA1DEA2E0A517F61DECE633FCC25A4A065` | `bcd4791916daeac3fa5dc76786dd8bd5` |
+
+Перевірка контрольної суми завантаженого файлу:
+
+```bash
+# Linux / macOS
+sha256sum data/raw/News_Category_Dataset_v3.json
+```
+
+```powershell
+# Windows (PowerShell)
+Get-FileHash data/raw/News_Category_Dataset_v3.json -Algorithm SHA256
+```
+
+### Запуск локальної інфраструктури (PostgreSQL + MinIO)
+
+```bash
+cp .env.example .env
+docker compose up -d
+```
+
+Після запуску піднімаються PostgreSQL 16 із `pgvector` (`localhost:5432`, бази `news_warehouse`, `airflow`, `mlflow`), S3 API (`http://localhost:9000`) та веб-консоль сховища (`http://localhost:9001`) із попередньо створеними бакетами `dvc-storage` і `mlflow-artifacts`.
+
+## Оркестрований ETL-пайплайн (Apache Airflow 3)
+
+### Архітектура DAG та робота з інтервалами в Airflow 3
+
+Пайплайн реалізовано у [`dags/news_etl_dag.py`](dags/news_etl_dag.py) (бізнес-логіка — у [`src/news_classifier/etl.py`](src/news_classifier/etl.py)) як послідовний граф із 5 задач:
+
+1. **`extract`** (`extract_batch`) — зчитує сирий JSON Lines датасет, фільтрує статті за напіввідкритим інтервалом `[data_interval_start, data_interval_end)` та зберігає проміжний зріз у Parquet (`data/processed/staging/`).
+2. **`validate`** (`validate_batch`) — виконує pre-load перевірку якості сирого батчу (відповідність схеми колонок, непорожній зріз, валідність і межі дат, `0%` порожніх значень у `category` та `≤ 5%` у `headline`).
+3. **`transform`** (`transform_batch`) — видаляє поле `link` (захист від data leakage), нормалізує тексти та категорії (`UPPER`), виділяє `author_id` і додає службові поля `batch_month` та `loaded_at`.
+4. **`load`** (`load_batch`) — ідемпотентно завантажує очищений батч у таблицю `cleaned_news` бази PostgreSQL (`news_warehouse`).
+5. **`quality_check`** (`quality_check_batch`) — виконує post-load перевірку інваріантів безпосередньо в таблиці `cleaned_news` (відсутність колонки `link`, точний збіг кількості вставлених рядків за інтервал, відсутність порожніх `headline`/`category` та верхній регістр категорій).
+
+**Вибір механізму інтервалів у Airflow 3:**
+У Airflow 3 стандартні cron-рядки на кшталт `@monthly` більше не формують вікно даних (`data_interval_start == data_interval_end`). Для коректної пакетної обробки історичних місячних зрізів у DAG явно використано **`CronDataIntervalTimetable("@monthly", timezone="UTC")`** із модуля `airflow.timetables.interval` (із додатковою підстраховкою `_resolve_interval` на випадок ручного запуску без інтервалу).
+
+### Запуск пайплайну для конкретного часового інтервалу
+
+Щоб виконати ETL для одного календарного місяця (наприклад, січень 2012: `[2012-01-01, 2012-02-01)`), після підняття контейнерів (`docker compose up -d`) та зняття `news_etl_dag` із паузи в UI (`http://localhost:8080`) виконайте:
+
+```bash
+docker compose exec airflow airflow backfill create \
+  --dag-id news_etl_dag \
+  --from-date 2012-01-01T00:00:00Z \
+  --to-date 2012-01-02T00:00:00Z
+```
+
+Перевірка завантажених даних у PostgreSQL:
+
+```bash
+docker compose exec -T postgres sh -c 'psql -U $POSTGRES_USER -d $POSTGRES_DB -c "SELECT batch_month, COUNT(*) FROM cleaned_news GROUP BY batch_month ORDER BY batch_month;"'
+```
+
+### Доказ ідемпотентності завантаження
+
+Ідемпотентність реалізована у функції `load_batch` за патерном **delete-then-insert** в одній транзакції PostgreSQL: перед вставкою нових рядків виконується `DELETE FROM cleaned_news WHERE article_date >= :start AND article_date < :end`.
+
+Для перевірки інтервал за січень 2012 (`2012-01-01` – `2012-02-01`) було запущено двічі (первинний запуск та повторний перезапуск через **Clear Run** в UI Airflow):
+
+| Запуск | Інтервал даних | Кількість рядків у `cleaned_news` | Статус |
+| --- | --- | ---: | --- |
+| Запуск 1 (первинне завантаження) | `2012-01-01` .. `2012-02-01` | `331` | Успішно, створено батч `2012-01` |
+| Запуск 2 (повторний запуск того ж інтервалу) | `2012-01-01` .. `2012-02-01` | `331` | Ідемпотентно (`331 == 331`, дублікатів немає) |
+
+### Перевірка якості даних (Quality Gate) та скріншоти з Airflow UI
+
+**Як тестувалося падіння на «поганих» даних:**
+1. Оригінальний файл `data/raw/News_Category_Dataset_v3.json` тимчасово збережено в резервну копію та підмінено тестовим батчем із 5 записів за березень 2012 (`2012-03-15`), де поля `headline` та `category` навмисно заповнені значеннями `null`.
+2. Запущено DAG для інтервалу `2012-03-01` .. `2012-04-01`.
+3. Задача `extract` сформувала staging-паркет (`success`), після чого задача перевірки якості **`validate` впала (`failed`)** з винятком `ValueError: Колонка 'category' містить порожні значення (5 шт.), очікується 0%`.
+4. Наступні задачі (`transform`, `load`, `quality_check`) були заблоковані зі статусом `upstream_failed`, тому зіпсовані записи не потрапили в PostgreSQL (кількість рядків у `cleaned_news` залишилася незмінною — `331`), після чого оригінал датасету відновлено з перевіркою SHA-256.
+
+**Граф успішного запуску (`2012-01-01` .. `2012-02-01`):**
+
+![Успішний запуск ETL DAG в Airflow 3 (огляд)](docs/images/airflow_success_1.png)
+![Успішний запуск ETL DAG в Airflow 3 (деталі графа)](docs/images/airflow_success_2.png)
+
+**Граф запуску на «поганих» даних зі впалою перевіркою якості (`2012-03-01` .. `2012-04-01`):**
+
+![Падіння перевірки якості в Airflow 3 (огляд)](docs/images/airflow_failed_1.png)
+![Падіння перевірки якості в Airflow 3 (деталі графа)](docs/images/airflow_failed_2.png)
+
+
+## Feature Store (Feast) та Point-in-Time Correctness
+
+Окрема задача `build_features` у кінці ETL-пайплайну (`build_feature_table` у [`src/news_classifier/etl.py`](src/news_classifier/etl.py)) ідемпотентно розраховує віконні ознаки авторів (`author_articles_30d`, `author_avg_headline_len_30d`, `author_top_category_90d`) із версією `feature_version="v1"`, зберігає їх у таблицю `author_features` у PostgreSQL та оновлює `data/features/author_features.parquet`.
+
+Опис сутності (`Entity("author")`) та представлення ознак (`FeatureView("author_stats")`) міститься у [`feature_repo/features.py`](feature_repo/features.py).
+
+### Ініціалізація та перевірка відсутності зазирання в майбутнє
+
+```bash
+uv run feast -c feature_repo apply
+uv run python scripts/demo_feast_pit.py
+```
+
+Приклад виводу (мітка часу запиту потрапляє між зрізами `2012-02-01` та `2012-03-01`, тому Feast повертає значення попереднього зрізу):
+
+| author_id | event_timestamp | author_articles_30d | author_avg_headline_len_30d | author_top_category_90d | feature_version |
+| --- | --- | ---: | ---: | --- | --- |
+| `aaron anson` | `2012-02-15 12:00:00+00:00` | 1 | 21.0 | `WELLNESS` | `v1` |
+
+
+**Аналіз результатів:** навчена ML-модель (`TF-IDF + Feast + LogisticRegression`) випереджає евристичний бейзлайн на правилах більш ніж у 4 рази за цільовою метрикою `Macro-F1` на обох позачасових зрізах (`0.3971` проти `0.0819` на Validation та `0.3493` проти `0.0853` на Test). Помітний розрив між якістю на `Train` (`0.8653`) та `Validation`/`Test` (`0.3971`/`0.3493`) зумовлений поєднанням перенавчання високорозмірної лінійної моделі (25 000 TF-IDF ознак при `C=2.0`) та природного часового зсуву розподілу рубрик (Label/Concept Drift) у HuffPost між лайфстайл-періодом 2012–2014 років і політичним циклом 2015–2016 років.
+
+=== Таблиця результатів ===
+| Модель | Вибірка | Macro-F1 (основна) | Weighted-F1 | Accuracy |
+| --- | --- | ---: | ---: | ---: |
+| Rule-based Baseline (Keywords) | Train (2012-2014) | 0.1392 | 0.2738 | 0.3200 |
+| ML Baseline (TF-IDF + Feast + LogReg) | Train (2012-2014) | **0.8653** | 0.8645 | 0.8631 |
+| Rule-based Baseline (Keywords) | Validation (2015) | 0.0819 | 0.1813 | 0.1432 |
+| ML Baseline (TF-IDF + Feast + LogReg) | Validation (2015) | **0.3971** | 0.6020 | 0.5791 |
+| Rule-based Baseline (Keywords) | Test (2016) | 0.0853 | 0.2846 | 0.2570 |
+| ML Baseline (TF-IDF + Feast + LogReg) | Test (2016) | **0.3493** | 0.5735 | 0.5533 |
+
+
+===== FILE: dags/news_etl_dag.py =====
+
+"""Airflow 3 monthly ETL DAG for HuffPost News Classification."""
+
+from __future__ import annotations
+
+from datetime import UTC, datetime
+from typing import Any
+
+from airflow.sdk import dag, get_current_context, task
+from airflow.timetables.interval import CronDataIntervalTimetable
+
+from news_classifier.etl import (
+    build_feature_table,
+    extract_batch,
+    load_batch,
+    quality_check_batch,
+    transform_batch,
+    validate_batch,
+)
+
+DEFAULT_RAW_PATH = "/opt/airflow/data/raw/News_Category_Dataset_v3.json"
+
+
+def _resolve_interval(context: dict[str, Any]) -> tuple[str, str]:
+    """Дістає [start_date, end_date) як рядки 'YYYY-MM-DD' із контексту Airflow 3."""
+    start_dt: datetime = context["data_interval_start"]
+    end_dt: datetime = context["data_interval_end"]
+
+    # Підстраховка: якщо ручний запуск через UI передав start == end,
+    # беремо повний календарний місяць, у який потрапив start_dt.
+    if end_dt <= start_dt:
+        year, month = start_dt.year, start_dt.month
+        start_month = datetime(year, month, 1, tzinfo=UTC)
+        next_month = (
+            datetime(year + 1, 1, 1, tzinfo=UTC)
+            if month == 12
+            else datetime(year, month + 1, 1, tzinfo=UTC)
+        )
+        return start_month.date().isoformat(), next_month.date().isoformat()
+
+    return start_dt.date().isoformat(), end_dt.date().isoformat()
+
+
+@dag(
+    dag_id="news_etl_dag",
+    description="Monthly idempotent ETL and feature  pipeline for HuffPost news dataset",
+    schedule=CronDataIntervalTimetable("@monthly", timezone="UTC"),
+    start_date=datetime(2012, 1, 1, tzinfo=UTC),
+    end_date=datetime(2022, 10, 1, tzinfo=UTC),
+    catchup=False,
+    max_active_runs=1,
+    tags=["lab2", "etl", "feast", "huffpost"],
+)
+def news_etl_pipeline() -> None:
+    @task
+    def extract() -> dict[str, str]:
+        context = get_current_context()
+        start_date, end_date = _resolve_interval(context)
+
+        # Дозволяє передати інший файл через Trigger DAG w/ config
+        # (дуже зручно для тесту «поганих» даних без псування сирого датасету).
+        dag_run = context.get("dag_run")
+        conf = (dag_run.conf or {}) if dag_run else {}
+        input_path = conf.get("input_path", DEFAULT_RAW_PATH)
+
+        extracted_path = extract_batch(
+            start_date=start_date,
+            finish_date=end_date,
+            input_path=input_path,
+        )
+        return {
+            "path": extracted_path,
+            "start_date": start_date,
+            "end_date": end_date,
+        }
+
+    @task
+    def validate(payload: dict[str, str]) -> dict[str, str]:
+        validate_batch(
+            extracted_path=payload["path"],
+            start_date=payload["start_date"],
+            end_date=payload["end_date"],
+        )
+        return payload
+
+    @task
+    def transform(payload: dict[str, str]) -> dict[str, str]:
+        transformed_path = transform_batch(
+            validated_path=payload["path"],
+            start_date=payload["start_date"],
+            end_date=payload["end_date"],
+        )
+        return {
+            "path": transformed_path,
+            "start_date": payload["start_date"],
+            "end_date": payload["end_date"],
+        }
+
+    @task
+    def load(payload: dict[str, str]) -> dict[str, Any]:
+        return load_batch(
+            transformed_path=payload["path"],
+            start_date=payload["start_date"],
+            end_date=payload["end_date"],
+        )
+
+    @task
+    def quality_check(load_stats: dict[str, Any]) -> dict[str, Any]:
+        return quality_check_batch(load_stats=load_stats)
+
+    @task
+    def build_features(qc_stats: dict[str, Any]) -> dict[str, Any]:
+        return build_feature_table(
+            start_date=qc_stats["start_date"],
+            end_date=qc_stats["end_date"],
+            feature_version="v1",
+        )
+
+    # Побудова графа задач (послідовний ланцюжок)
+    extracted = extract()
+    validated = validate(extracted)
+    transformed = transform(validated)
+    loaded = load(transformed)
+    checked = quality_check(loaded)
+    build_features(checked)
+
+
+news_etl_pipeline()
+
+
+===== FILE: data/raw/.gitignore =====
+
+/News_Category_Dataset_v3.json
+
+
+===== FILE: data/raw/News_Category_Dataset_v3.json.dvc =====
+
+outs:
+- md5: bcd4791916daeac3fa5dc76786dd8bd5
+  size: 87295572
+  hash: md5
+  path: News_Category_Dataset_v3.json
+
+
+===== FILE: docker-compose.yml =====
+
+services:
+  postgres:
+    image: pgvector/pgvector:pg16
+    container_name: mlops_postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB}
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./docker/postgres/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER} -d ${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  minio:
+    image: pgsty/silo:latest
+    container_name: mlops_minio
+    restart: unless-stopped
+    command: server /data --console-address ":9001"
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD}
+    ports:
+      - "9000:9000"
+      - "9001:9001"
+    volumes:
+      - minio_data:/data
+
+  minio-init:
+    image: amazon/aws-cli:latest
+    container_name: mlops_minio_init
+    depends_on:
+      - minio
+    environment:
+      AWS_ACCESS_KEY_ID: ${MINIO_ROOT_USER}
+      AWS_SECRET_ACCESS_KEY: ${MINIO_ROOT_PASSWORD}
+      AWS_DEFAULT_REGION: us-east-1
+    entrypoint:
+      - /bin/sh
+      - -c
+      - |
+        until aws --endpoint-url http://minio:9000 s3 ls >/dev/null 2>&1; do
+          echo 'Waiting for MinIO...'
+          sleep 2
+        done
+        aws --endpoint-url http://minio:9000 s3 mb s3://dvc-storage || true
+        aws --endpoint-url http://minio:9000 s3 mb s3://mlflow-artifacts || true
+        echo 'Buckets created successfully!'
+
+  airflow:
+    # Збираємо контейнер із нашого docker/airflow/Dockerfile
+    build:
+      context: ./docker/airflow
+    container_name: mlops_airflow
+    restart: unless-stopped
+    # Не запускати Airflow, поки PostgreSQL не пройде healthcheck (pg_isready)
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      # LocalExecutor — задачі виконуються паралельно прямо в цьому контейнері (без окремого Redis/Celery)
+      AIRFLOW__CORE__EXECUTOR: LocalExecutor
+      # Не засмічувати UI десятками навчальних прикладів DAG-ів
+      AIRFLOW__CORE__LOAD_EXAMPLES: "False"
+      # ВАЖЛИВО: нові DAG-и створюються на паузі.
+      # Інакше Airflow спробує сам запустити поточний місяць 2026 року, а в HuffPost дані до 2022!
+      AIRFLOW__CORE__DAGS_ARE_PAUSED_AT_CREATION: "True"
+      # Для локального Docker: пускати в UI на localhost:8080 одразу як адміна без генерації випадкових паролів
+      AIRFLOW__CORE__SIMPLE_AUTH_MANAGER_ALL_ADMINS: "True"
+      # Нова настройка Airflow 3: адреса внутрішнього Execution API, через який задачі звітують про статус
+      AIRFLOW__CORE__EXECUTION_API_SERVER_URL: http://localhost:8080/execution/
+      # Куди Airflow зберігає СВОЇ метадані (база 'airflow' всередині контейнера 'postgres')
+      AIRFLOW__DATABASE__SQL_ALCHEMY_CONN: postgresql+psycopg2://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/airflow
+      # Наша власна змінна: куди наш ETL писатиме очищені новини (база 'news_warehouse')
+      NEWS_DB_URL: postgresql+psycopg2://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}
+      # Щоб Airflow бачив наші Python-модулі з папки src/news_classifier/
+      PYTHONPATH: /opt/airflow/src
+    ports:
+      # Веб-інтерфейс Airflow 3 буде доступний у браузері на http://localhost:8080
+      - "8080:8080"
+    volumes:
+      # Прокидаємо локальні папки всередину контейнера (зміни в коді підхоплюються без перезбірки Docker!)
+      - ./dags:/opt/airflow/dags
+      - ./src:/opt/airflow/src
+      - ./data:/opt/airflow/data
+    # Запуск усіх процесів Airflow 3 (api-server, scheduler, dag-processor) + міграція БД
+    command: standalone
+
+volumes:
+  postgres_data:
+  minio_data:
+
+
+===== FILE: docker/airflow/Dockerfile =====
+
+# Офіційний образ Apache Airflow 3 (всередині вже Python 3.12)
+FROM apache/airflow:3.0.2
+
+# Довстановлюємо пакети, які потрібні нашим ETL-задачам:
+# - pandas, pyarrow: робота з JSONL і Parquet
+# - psycopg2-binary, sqlalchemy: підключення до нашого PostgreSQL (news_warehouse)
+RUN pip install --no-cache-dir \
+    pandas \
+    pyarrow \
+    psycopg2-binary \
+    sqlalchemy
+
+
+===== FILE: docker/postgres/init.sql =====
+
+CREATE DATABASE airflow;
+CREATE DATABASE mlflow;
+CREATE EXTENSION IF NOT EXISTS vector;
+
+
+===== FILE: docs/design.md =====
+
+# Design Document: Dynamic News Classification System
+
+## 1. Короткий огляд (Overview)
+
+Новинні видання та медіаагрегатори щодня публікують тисячі матеріалів, які потрібно швидко й точно розподіляти за тематичними рубриками попри постійну появу нових подій, термінів і змін у мові. У межах проєкту створюється наскрізна MLOps-система автоматичної класифікації новинних статей, що поєднує класичну ML-модель на базі тексту й історичних ознак авторів із LLM/RAG-компонентом для роботи зі схожими прецедентами. Система охоплює автоматизований збір і валідацію нових батчів даних, версіонування, відстеження експериментів, сервінг у Kubernetes та регулярний моніторинг дрифту. Бажаним результатом є стабільна автоматична рубрикація статей у реальному часі з мінімальним втручанням редакторів та здатністю вчасно виявляти деградацію якості моделі.
+
+## 2. Мотивація (Motivation)
+
+Одноразового Jupyter Notebook для цієї задачі недостатньо з трьох причин: новинний потік є безперервним, лексика й тематика новин постійно змінюються з часом (data та concept drift — нові політичні події, технології, кризи), а ручний запуск скриптів не гарантує відтворюваності, контролю якості даних і швидкої реакції на падіння точності моделі.
+
+**Хто споживає прогнози:**
+* **Редакційна система управління контентом (CMS):** отримує рекомендовану рубрику в момент створення або імпорту чернетки статті, щоб автоматично заповнити поле категорії для редактора.
+* **Стрічка новин та рекомендаційний сервіс:** використовує призначену категорію для відображення статті у відповідних розділах сайту, email-розсилках та push-сповіщеннях.
+
+**Як часто споживаються прогнози:**
+Безперервно протягом доби в міру надходження нових статей — у середньому від ~100 статей на день (на рівні обсягів HuffPost ~3 000 статей/міс) до кількох тисяч статей на добу під час пікових новинних подій (вибори, надзвичайні ситуації), плюс регулярне щомісячне оновлення історичних ознак та перенавчання.
+
+**Що відбувається, коли прогнози помилкові:**
+* **Погіршення користувацького досвіду:** стаття потрапляє у нерелевантний розділ сайту або розсилку, через що падає залученість читачів (CTR) і довіра до стрічки.
+* **Репутаційні ризики:** критична помилка на кшталт потрапляння новини про трагедію чи кримінал у рубрику `Entertainment` або `Comedy` завдає прямої шкоди репутації медіа.
+* **Додаткове навантаження на редакцію:** випускові редактори змушені вручну шукати та перепризначати неправильно розмічені матеріали, що зводить нанівець економію часу від автоматизації.
+
+## 3. Метрики успіху (Success Metrics)
+
+Метрики свідомо розділені на три незалежні рівні — бізнесовий, модельний і системний — оскільки висока точність моделі сама по собі не гарантує користі для редакції або стабільної роботи сервісу.
+
+### 3.1. Бізнес-метрики (метрики рішень)
+* **Частка ручних виправлень редакторами (Editorial Override Rate):** ≤ 15% статей, яким редактор змінює автоматично призначену категорію після перевірки *(припущення, оскільки в навчальному проєкті немає підключеної живої редакції)*.
+* **Час категоризації статті (Time-to-Categorize):** скорочення середнього часу від надходження тексту до призначення рубрики з ~2–3 хвилин (ручне сортування) до < 5 секунд *(припущення)*.
+
+### 3.2. Метрики моделі
+* **Основна метрика — Macro-F1:** ≥ 0.72 на часовій валідаційній/тестовій вибірці по цільових категоріях *(припущення для базової продакшн-якості на коротких текстах `headline` + `short_description`)*. Обрано саме Macro-F1, а не Accuracy, через суттєвий дисбаланс класів у новинах (наприклад, `POLITICS` і `WELLNESS` зустрічаються значно частіше за `TECH` чи `SPORTS`), тому важливо не «просідати» на менших рубриках *(припущення)*.
+* **Допоміжні метрики:** Weighted-F1 (для оцінки загальної якості на реальному розподілі потоку) та матриця помилок (Confusion Matrix) для виявлення критичних плутанин між далекими рубриками.
+* **Метрики LLM/RAG (додаються у Lab 3):** `Hit Rate@5 ≥ 0.75` та `MRR@5 ≥ 0.55` для етапу пошуку релевантних історичних статей, а також співставна з ML-моделлю Macro-F1 для класифікації *(припущення)*.
+
+### 3.3. Системні метрики
+* **Затримка відповіді (Latency, p95):**
+  * ML-сервіс класифікації (`/predict`): ≤ 300 мс *(припущення, достатньо для інтерактивної роботи CMS)*;
+  * LLM/RAG-сервіс: ≤ 3 000 мс *(припущення з урахуванням мережевого виклику LLM API та векторного пошуку)*.
+* **Доступність (Availability):** ≥ 99.5% часу роботи сервісу *(припущення)*.
+* **Свіжість ознак (Feature Freshness):** ≤ 24 години для агрегованих історичних ознак авторів у Feature Store *(припущення, відповідає щоденному оновленню батчів)*.
+* **Свіжість моніторингу дрифту:** регулярний перерахунок звітів дрифту щонайменше 1 раз на добу (або за розкладом CronJob у Lab 4).
+
+## 4. Вимоги та межі проєкту (Requirements & Scope)
+
+### 4.1. Функціональні вимоги
+* **Хто викликає сервіс:** редакційна CMS під час створення або імпорту чернетки статті, внутрішній сервіс обробки новин, а також випусковий редактор (для перевірки пояснення/пошуку схожих статей через LLM/RAG).
+* **Що подається на вхід (`POST /predict`):** JSON-об’єкт із полями `headline` (заголовок статті), `short_description` (короткий опис), `authors` (автор, опціонально) та `timestamp` (дата/час надходження матеріалу).
+* **Що повертається на виході:** JSON-відповідь із прогнозованою категорією (`category`), рівнем впевненості (`confidence`), топ-3 найімовірнішими категоріями (`top_k`), версією моделі (`model_version`) та часом обробки (`latency_ms`). Для LLM/RAG-сервісу додатково повертаються знайдені схожі історичні статті (`retrieved_articles`) та коротке пояснення вибору рубрики.
+* **Службові функції:** ендпоінт перевірки готовності (`/health`), який не пропускає трафік до завантаження моделі; ендпоінт метрик (`/metrics`); автоматизований ETL-пайплайн для прийому нових батчів даних і перенавчання моделі.
+
+### 4.2. Нефункціональні вимоги
+* **Свіжість даних (Freshness):** історичні агреговані ознаки авторів у Feature Store оновлюються щонайменше раз на 24 години; нові батчі новин завантажуються щомісяця в навчальному режимі (та щодня у продакшні) *(припущення)*.
+* **Затримка та пропускна здатність (Latency & Throughput):** p95 затримки ≤ 300 мс для ML-сервісу та ≤ 3 000 мс для LLM/RAG-сервісу; очікуване середнє навантаження — 0.1–1 запит/сек, пікове (під час великих новинних подій) — до 10 запитів/сек (RPS) *(припущення)*.
+* **Доступність і план «Б» при падінні (Availability & Fallback):** цільова доступність ≥ 99.5% *(припущення)*. Якщо ML-сервіс недоступний або впевненість моделі нижча за поріг (`confidence < 0.45`), система не блокує публікацію: застосовується резервний rule-based класифікатор за ключовими словами або призначається системний статус `NEEDS_MANUAL_REVIEW` із передачею статті в чергу редактора.
+* **Відтворюваність (Reproducibility):** кожен запуск навчання логує ідентифікатор версії коду (Git commit SHA), версію даних (DVC hash), версію ознак (`feature_version`), параметри й метрики в MLflow; Python-середовище фіксується через `pyproject.toml` + `uv.lock`; кластер із сервісами та моніторингом розгортається однією командою з чистого клону репозиторію.
+* **Адаптивність (Adaptability):** нові часові батчі проходять через ідемпотентний ETL-пайплайн із автоматичними перевірками якості; нові моделі реєструються в MLflow і виводяться в експлуатацію шляхом перемикання аліасу (`champion`) без перезбірки Docker-образу сервісу.
+* **Спостережуваність без правильних відповідей (Observability without ground truth):** через затримку редакторських міток (1–24 год) сервіс логує кожен обслужений запит (вхідні фічі, прогноз, впевненість, затримку, HTTP-статус), а регулярне завдання моніторингу (Evidently) відстежує дрифт вхідних фіч і розподілу прогнозів ще до надходження істинних міток.
+* **Стеля по вартості та ресурсах (Cost & Resource Ceilings):** увесь локальний стек має стабільно працювати на робочій машині без вимоги локальної GPU (у межах 8–12 ГБ RAM під Docker/Minikube); для хмарного еквівалента закладено стелю витрат ≤ $300/місяць *(припущення)*, а витрати на зовнішній LLM API обмежуються параметром `max_tokens` та вибірковим викликом.
+
+### 4.3. Межі проєкту (In Scope / Out of Scope)
+
+**Входить у межі проєкту (In Scope):**
+* автоматична класифікація англомовних новин HuffPost у цільовий набір основних категорій;
+* версіонування даних (DVC + MinIO), оркестрований ETL (Airflow 3), Feature Store (Feast), трекінг і реєстр моделей (MLflow);
+* LLM-бейзлайн і RAG-пошук по корпусу новин (`pgvector` + зовнішній LLM API);
+* контейнеризація, деплой у локальний Kubernetes (Minikube), моніторинг (Prometheus, Grafana, Evidently) та алертинг при дрифті.
+
+**Поза межами проєкту (Out of Scope):**
+* реальний веб-скрапінг живих новинних сайтів у реальному часі;
+* розробка графічного інтерфейсу (UI) редакційної CMS;
+* підтримка інших мов, окрім англійської;
+* донавчання (fine-tuning) ваг великої LLM на GPU;
+* реальне розгортання у платній хмарі AWS/GCP (виконується лише архітектурне зіставлення та оцінка вартості).
+
+## 5. Методологія
+
+### 5.1. Постановка ML-задачі (Problem Framing)
+* **Обрана постановка:** Багатокласова класифікація з учителем (*Supervised Multi-class Classification*). Для кожної новинної статті модель приймає текст (`headline`, `short_description`) і похідні табличні/історичні ознаки та прогнозує рівно одну цільову категорію (`category`) із фіксованого переліку рубрик. *(У Lab 3 ця сама задача додатково вирішується LLM-компонентом із RAG-контекстом для прямого порівняння якості та пояснення рішень.)*
+* **Відхилена альтернатива:** Навчання без учителя — тематична кластеризація (*Unsupervised Topic Modeling / Clustering*, наприклад LDA або BERTopic).
+* **Причина відмови:** новинне видання має заздалегідь визначену й стабільну структуру рубрик у CMS (`POLITICS`, `WELLNESS`, `BUSINESS`, `SPORTS` тощо). Алгоритми кластеризації формують динамічні групи, кількість, межі та зміст яких змінюються після кожного запуску й не відповідають бізнес-рубрикам сайту, що унеможливлює пряму маршрутизацію без додаткового ручного мапінгу та ускладнює контроль якості.
+
+### 5.2. Дані (Data)
+* **Джерело даних:** відкритий датасет HuffPost News Category Dataset v3 (`News_Category_Dataset_v3.json`, ~87 МБ, ~209 500 записів за 2012–2022 рр.). У продакшн-середовищі джерелом виступає внутрішня база чернеток CMS або новинний RSS/API-потік.
+* **Характер надходження (Arrival Pattern):** статті публікуються щодня з датою `date`; для навчального ETL-пайплайну дані обробляються послідовними щомісячними батчами (~2 500–3 000 статей/міс у період 2012–2017 рр.).
+* **Мітки та затримка (Labels & Delay):** цільова змінна — `category`. У реальній експлуатації підтверджена мітка стає доступною із затримкою 1–24 години після редакторської перевірки/перепризначення рубрики.
+
+| Поле / Ознака | Навчання (Training) | Прогноз (Serving) | Використання та ризик витоку |
+| --- | --- | --- | --- |
+| `headline`, `short_description` | Доступні | Доступні (у запиті) | Основні вхідні текстові ознаки |
+| `authors`, `date` (день тижня, місяць) | Доступні | Доступні (у запиті) | Вхідні метадані; витоку немає |
+| Історичні агрегати автора (напр., активність за 30 днів) | Обчислюються point-in-time (лише по минулих статтях до `date`) | Зчитуються з Feature Store (Feast) | Захист від витоку майбутнього забезпечується point-in-time join у Feast |
+| `link` (URL опублікованої статті) | Доступне в архіві | Недоступне до публікації | **Виключається з фіч!** URL може містити назву рубрики або формуватися вже після категоризації (прямий data leakage) |
+| `category` | Доступна (цільова змінна) | Недоступна (приходить через 1–24 год) | Target (мітка); не подається на вхід |
+
+**Коротке резюме чекліста даних (з Кроку 1):**
+
+| Пункт чекліста | Статус та обґрунтування |
+| --- | --- |
+| Надходження батчів | Кожна стаття має дату `date`; реалізується через помісячне відтворення історичних батчів (replay) у Airflow (Lab 2) та потік запитів у Lab 4. |
+| Валідація за часом | Суворий часовий спліт по історії 2012–2022: Train 2012–2014, Validation 2015, Test та нові батчі — 2016 (Lab 2) і 2017–2022 (Lab 4). |
+| Затримка міток | 1–24 години (підтвердження/правка редактором); тому в Lab 4 спершу моніториться дрифт фіч і прогнозів без міток. |
+| Корпус для LLM (Lab 3) | Самі тексти статей (`headline` + `short_description`) із бази HuffPost для векторного пошуку (RAG) і класифікації тієї самої `category`. |
+
+### 5.3. Моделювання та фічі (Modeling & Features)
+
+**Бейзлайн (Rule-based / тривіальна модель):**
+Простий класифікатор на основі словника ключових слів (Keyword Rule) із резервом на найчастіший клас (Majority Class). Для кожної цільової категорії задається невеликий ручний набір очевидних слів-маркерів у заголовку/описі (наприклад, `senate`, `election`, `trump`, `congress` → `POLITICS`; `recipe`, `restaurant`, `chef` → `FOOD & DRINK`); якщо жодне правило не спрацювало — призначається найпоширеніша категорія з навчальної вибірки.
+*Призначення:* задати чесну нижню межу якості, яку будь-яка навчена ML-модель зобов’язана суттєво перевершити, а також слугувати аварійним fallback-механізмом.
+
+**Модель-кандидат (Candidate Model):**
+* **Основний кандидат:** Logistic Regression (лінійна багатокласова модель із L2-регуляризацією та балансуванням ваг класів `class_weight="balanced"`), об’єднана в єдиний `scikit-learn` Pipeline із векторизацією тексту TF-IDF (уніграми + біграми) для `headline` + `short_description` та стандартизованими/закодованими табличними ознаками (включно з історичними ознаками автора з Feast).
+* **Чому саме вона:** лінійні моделі поверх TF-IDF дають дуже високу якість на коротких новинних текстах, навчаються за секунди на CPU, легко інтерпретуються та забезпечують затримку інференсу в межах ~20–50 мс (із великим запасом до бюджету 300 мс).
+* **Додатковий кандидат для експериментів:** LightGBM поверх зменшеного векторного представлення тексту (SVD/ембедінги) та табличних фіч — для перевірки, чи дають нелінійні взаємодії приріст Macro-F1.
+
+**Таблиця ознак (Feature List) та джерело кожної фічі на етапі прогнозу (Serving Time):**
+
+| Назва фічі | Тип | Опис | Джерело значення під час прогнозу (Serving Time) |
+| --- | --- | --- | --- |
+| `full_text` | Text (TF-IDF) | Об’єднаний очищений текст `headline` + `short_description` | HTTP-запит (request payload): береться напряму з тіла запиту, векторизується всередині ML-сервісу |
+| `headline_len_chars` | Numeric (int) | Довжина заголовка у символах | HTTP-запит: обчислюється на льоту з поля `headline` |
+| `headline_word_count` | Numeric (int) | Кількість слів у заголовку | HTTP-запит: обчислюється на льоту з поля `headline` |
+| `desc_word_count` | Numeric (int) | Кількість слів у короткому описі (`short_description`) | HTTP-запит: обчислюється на льоту з поля `short_description` |
+| `uppercase_ratio` | Numeric (float) | Частка символів у верхньому регістрі в заголовку | HTTP-запит: обчислюється на льоту з поля `headline` |
+| `has_author` | Binary (0/1) | Чи вказаний автор статті у запиті | HTTP-запит: обчислюється на льоту з поля `authors` |
+| `day_of_week`, `is_weekend` | Categorical / Binary | День тижня публікації (0–6) та ознака вихідного дня | HTTP-запит: витягується на льоту з поля `timestamp` |
+| `author_articles_30d` | Numeric (int) | Кількість статей цього автора за останні 30 днів | Feature Store (Feast online store): віконний агрегат, розрахований ETL-пайплайном за `author_id` (`0` для нового автора) |
+| `author_avg_headline_len_30d` | Numeric (float) | Середня довжина заголовків цього автора за останні 30 днів | Feature Store (Feast online store): віконний агрегат із ETL-пайплайну за `author_id` (глобальне середнє для нового автора) |
+| `author_top_category_90d` | Categorical | Найчастіша рубрика, в якій писав автор за останні 90 днів | Feature Store (Feast online store): віконний агрегат із ETL-пайплайну за `author_id` (`UNKNOWN` для нового автора) |
+| `feature_version` | Metadata (`str`) | Версія схеми та логіки розрахунку віконних ознак (`"v1"`) | Feature Store (Feast online store): повертається разом із віконними агрегатами автора для контролю сумісності навчання та інференсу |
+
+### 5.4. Офлайн-оцінка (Offline Evaluation)
+
+**Стратегія розбивки даних (обґрунтована часом):**
+Використовується суворий часовий поділ без випадкового перемішування (random split), щоб виключити потрапляння майбутньої лексики, майбутніх подій та майбутньої статистики авторів у навчальну вибірку:
+* **Train:** січень 2012 – грудень 2014 (початкове навчання);
+* **Validation:** січень 2015 – грудень 2015 (вибір моделі, підбір гіперпараметрів і порогів);
+* **Test / Hold-out:** січень 2016 – грудень 2016 (фінальна чесна оцінка офлайн-якості; 2017–2022 зарезервовані для перевірки стійкості до дрифту в Lab 4).
+
+Для історичних ознак авторів під час побудови навчальної вибірки застосовується **point-in-time join** через Feast, що гарантує використання лише тих статей автора, які вийшли суворо до дати поточної новини.
+
+**Офлайн-метрики:**
+* **Основна:** Macro-F1 (рівноважно враховує всі цільові рубрики незалежно від їхньої частоти).
+* **Допоміжні:** Weighted-F1, Per-class F1 (по кожній рубриці окремо) та матриця помилок (Confusion Matrix) для контролю критичних помилок між далекими категоріями.
+
+**Правило порівняння та промоушену моделі (Challenger vs. Champion):**
+Нова модель-кандидат (`challenger`) переводиться в статус продакшн-моделі (`champion`) лише за одночасного виконання всіх трьох умов на часовій тестовій вибірці:
+
+| Критерій перевірки | Поріг для промоушену (перемикання аліасу `champion`) |
+| --- | --- |
+| Приріст основної метрики | Macro-F1 кандидата вищий за поточний `champion` щонайменше на `+0.01` (або відновлює якість `≥ 0.72` на свіжому часовому вікні після дрифту) |
+| Відсутність деградації класів | Жодна окрема цільова категорія не має падіння Per-class F1 більше ніж на `0.03` порівняно з поточним `champion` |
+| Системна сумісність | Оцінена p95 затримка інференсу моделі вкладається у бюджет `≤ 300 мс` |
+
+### 5.5. Людина в контурі (Human-in-the-Loop)
+
+Оскільки помилки рубрикації мають репутаційну ціну, а автоматичне перенавчання на «зламаних» даних може погіршити систему, ключові контрольні точки залишаються під наглядом людини:
+
+| Процес / Подія | Відповідальна роль | Дії та механізм контролю |
+| --- | --- | --- |
+| Перегляд алерту про дрифт | ML-інженер | Отримує сповіщення (Telegram/Slack/Email), відкриває дашборд Grafana та звіт Evidently, з’ясовує причину (реальна зміна тем у новинах чи технічний збій вхідних даних) і приймає рішення про запуск перенавчання або фікс пайплайну. |
+| Затвердження промоушену моделі | ML-тімлід / Власник сервісу | Перевіряє в MLflow метрики нового кандидата (`challenger`), матрицю помилок та відсутність просадок по класах, після чого вручну схвалює перемикання аліасу `champion` на нову версію моделі (або відкат на попередню версію при проблемах). |
+| Ручне перевизначення рішення (Override) | Випусковий редактор | Якщо система призначила неправильну категорію (або позначила статтю як `NEEDS_MANUAL_REVIEW` через низьку впевненість), редактор у CMS вручну обирає правильну рубрику зі списку. Зміна автоматично зберігається як підтверджена мітка (ground truth) і використовується для розрахунку реальної точності та наступного донавчання моделі. |
+
+## 6. Реалізація
+
+### 6.1. Архітектурні діаграми
+
+**Діаграма 1 — Контекстна діаграма (System Context):**
+
+![Діаграма 1 — Контекстна діаграма](images/diagram1_context.png)
+
+**Діаграма 2 — Потоки даних на 7 шарах продакшн ML-системи (7-Layer Architecture / Data Flow):**
+
+![Діаграма 2 — Потоки даних на 7 шарах](images/diagram2_7layer.png)
+
+**Діаграма 3 — Діаграма розгортання (Local vs Cloud):**
+
+![Діаграма 3 — Діаграма розгортання Local vs Cloud](images/diagram3_deploy.png)
+
+### 6.2. Технічний стек (Локальне середовище vs. Хмарний аналог AWS)
+
+У межах навчального проєкту вся система розгортається локально за допомогою Docker Desktop та Minikube. Як цільовий хмарний провайдер для архітектурного проєктування та оцінки вартості обрано Amazon Web Services (AWS).
+
+| Шар / Функція системи | Локальний компонент (реально запускається) | Керований хмарний аналог (AWS) |
+| --- | --- | --- |
+| Версіонування даних та об’єктне сховище | DVC + MinIO (Docker) | Amazon S3 (з версіонуванням) |
+| Оркестрація ETL-пайплайнів | Apache Airflow 3 (Docker Compose) | Amazon MWAA (Lean: EventBridge + ECS Fargate) |
+| Реляційна БД та векторне сховище (RAG) | PostgreSQL + розширення `pgvector` (Docker) | Amazon RDS for PostgreSQL (з `pgvector`) |
+| Сховище ознак (Feature Store: Offline/Online) | Feast (Offline: Parquet/PostgreSQL, Online: SQLite/Redis) | Amazon SageMaker Feature Store |
+| Трекінг експериментів та реєстр моделей | MLflow (PostgreSQL backend + MinIO artifacts) | Amazon SageMaker Managed MLflow / Model Registry (Lean: Self-hosted MLflow на ECS Fargate) |
+| ML-сервіс інференсу | FastAPI + scikit-learn (контейнер у Minikube) | Amazon EKS або SageMaker Real-Time Endpoints (Lean: ECS Fargate + ALB) |
+| LLM та RAG-сервіс | FastAPI + sentence-transformers + зовнішній LLM API | Amazon EKS + Amazon Bedrock (Lean: ECS Fargate + Amazon Bedrock) |
+| Моніторинг дрифту даних і прогнозів | Evidently (Kubernetes CronJob у Minikube) | Amazon SageMaker Model Monitor (Lean: Evidently на ECS Fargate) |
+| Метрики, дашборди та алертинг | Prometheus + Pushgateway + Grafana + Alertmanager | Amazon Managed Prometheus + Amazon Managed Grafana + Amazon SNS |
+| Середовище виконання контейнерів та CI | Docker Desktop + Minikube + GitHub Actions | Amazon EKS + Amazon ECR + GitHub Actions |
+
+### 6.3. Навантаження, затримка та режим роботи (Batch vs. Online)
+
+**Бюджети пропускної здатності та затримки:**
+
+| Компонент / Шлях | Середнє навантаження | Пікове навантаження | Бюджет затримки | Примітка |
+| --- | --- | --- | --- | --- |
+| ML-сервіс (`POST /predict`) | 0.1–1 RPS (~3 000–50 000 статей/міс) | до 10 RPS (під час пікових подій) | p50 ≤ 100 мс, p95 ≤ 300 мс | Припущення для синхронного виклику з CMS |
+| LLM / RAG-сервіс | 0.05–0.2 RPS (вибірковий виклик) | до 2 RPS | p50 ≤ 1 500 мс, p95 ≤ 3 000 мс | Припущення з урахуванням векторного пошуку + LLM API |
+| ETL, Feature Store та дрифт-джоб | 1 запуск/добу (або 1 батч/місяць у Lab 2) | ~3 000 статей за батч | ≤ 10 хвилин на батч | Пакетна фонова обробка |
+
+**Вибір режиму: Online vs. Batch (обґрунтування):**
+Для системи обрано гібридну архітектуру:
+* **Класифікація нових статей — Online (Real-time API):** новини мають критично короткий життєвий цикл (актуальність вимірюється хвилинами). Редакційна CMS має отримувати рекомендовану категорію миттєво в момент створення чи імпорту чернетки (до 300 мс), щоб матеріал без затримок потрапив у відповідну рубрику сайту. Пакетний інференс раз на кілька годин чи добу призводив би до затримок публікації.
+* **Розрахунок історичних ознак, перенавчання, оновлення індексу RAG та моніторинг дрифту — Batch (за розкладом):** 30- та 90-денні агрегати активності авторів у Feast не змінюються критично за секунди, тому їх доцільно оновлювати пакетно раз на добу (значно дешевше й простіше за потокову обробку). Аналогічно, статистична перевірка дрифту (Evidently) потребує накопиченого вікна запитів, тому запускається пакетно за розкладом (CronJob).
+
+### 6.4. Безпека та контроль доступу (Security)
+* **Зберігання секретів (Secrets Management):** усі паролі, ключі доступу до сховищ (MinIO, PostgreSQL), токени зовнішнього LLM API та вебхуки для алертів ніколи не зберігаються у Git-репозиторії. У локальній розробці вони винесені у файл `.env` (доданий у `.gitignore`), у локальному кластері Minikube — у Kubernetes Secrets, а у хмарному аналогу AWS — у сервісі AWS Secrets Manager.
+* **Контроль доступу (хто може викликати сервіс):** ML- та LLM-сервіси не відкриваються напряму для публічного інтернету; запити до них дозволені лише авторизованим внутрішнім сервісам редакції (CMS, пайплайн імпорту) всередині мережі кластера з передачею API-ключа (Bearer-токена) у заголовку запиту. Доступ до панелей керування Airflow, MLflow та Grafana обмежений обліковими записами інженерної команди.
+
+### 6.5. Приватність даних та політика зберігання (Privacy & Data Retention)
+* **Персональні дані (PII) у датасеті:** датасет HuffPost містить виключно відкриті публікації медіа й не містить чутливих персональних даних користувачів (контактів, адрес, фінансових реквізитів). Єдиними ідентифікаторами осіб є публічні імена авторів (`authors`) та публічні згадки в текстах новин; у Feature Store автори зберігаються у вигляді нормалізованого/хешованого ключа `author_id`.
+* **Термін зберігання даних (Retention Policy):** журнали запитів інференсу (вхідні фічі, прогнози, метадані для моніторингу дрифту) зберігаються 90 днів *(припущення)*, після чого автоматично очищуються; версіоновані зрізи навчальних даних та артефакти моделей у MinIO/S3 зберігаються 12 місяців для забезпечення відтворюваності та аудиту.
+
+### 6.6. Моніторинг та алертинг (Monitoring & Alerting)
+*(Перша чернетка; реальні дашборди, CronJob та сповіщення реалізуються у Lab 4.)*
+
+**Що логується:**
+Кожен запит, обслужений ML-сервісом (`/predict`) та LLM-сервісом, записується у структурований журнал (JSON/БД): `request_id`, `timestamp`, значення вхідних числових і категоріальних фіч (`headline_len_chars`, `headline_word_count`, `desc_word_count`, `uppercase_ratio`, `has_author`, `day_of_week`, `author_articles_30d`), прогнозована категорія (`predicted_category`), впевненість (`confidence`), версія моделі (`model_version`), час відповіді (`latency_ms`) та HTTP-статус. Саме цей лог формує поточне вікно (current window) для перевірки дрифту.
+
+**Метрики та пороги спрацьовування алертів:**
+
+| Категорія | Метрика та інструмент | Поріг спрацьовування (припущення) | Рівень |
+| --- | --- | --- | --- |
+| Сервісні (Prometheus) | p95 latency (`/predict`) | > 300 мс протягом 5 хв | Warning |
+| Сервісні (Prometheus) | Частка помилок HTTP 5xx | > 1% запитів протягом 5 хв | Critical |
+| Дрифт фіч (Evidently) | Статистичний тест фіч (KS для числових, χ² для категоріальних) | p-value < 0.05 для ключової фічі або частка колонок із дрифтом ≥ 0.25 | Warning / Critical |
+| Дрифт прогнозів (Evidently) | Зсув розподілу прогнозованих рубрик / частка `confidence < 0.45` | Частка низької впевненості > 20% за вікно | Warning |
+| Якість моделі (із затримкою) | Macro-F1 на підтверджених редакторами статтях (через 1–24 год) | < 0.70 на тижневому вікні | Critical |
+
+**Розклад і канал доставки алертів:**
+* **Розклад:** сервісні метрики збираються Prometheus кожні 15 секунд через `/metrics`; джоб детекції дрифту (Evidently, Kubernetes CronJob) запускається 1 раз на добу (у проді о 02:00 UTC; у Lab 4 — з прискореним інтервалом для демонстрації) і відправляє результати в Prometheus Pushgateway та Grafana.
+* **Хто отримує алерт:** при перевищенні порогу Alertmanager (або Grafana Alerting) автоматично надсилає сповіщення у робочий канал Telegram / Slack (або Email) черговому ML-інженеру.
+
+### 6.7. Оцінка вартості в хмарі (Cloud Cost Estimation — AWS)
+
+Хоча в межах навчального проєкту система розгортається локально (Docker Desktop + Minikube), нижче наведено орієнтовну місячну вартість еквівалентної продакшн-архітектури в **Amazon Web Services (AWS)**, розраховану за допомогою **AWS Pricing Calculator** у регіоні **Europe (Frankfurt, `eu-central-1`)** за моделлю оплати **On-Demand** (730 годин/місяць, без довгострокових резервацій Savings Plans).
+
+**Припущення та обмеження для розрахунку:**
+* **Обсяг потоку:** до 50 000 статей/міс (~100 000 викликів ML API/міс з урахуванням повторних збережень чернеток у CMS; середнє навантаження 0.1–1 RPS, пікове до 10 RPS).
+* **Використання LLM/RAG:** вибірковий виклик для ~10 000–10 800 запитів/міс (~800 вхідних та ~150 вихідних токенів на запит → ~8–8.6M input / ~1.5–1.6M output токенів на місяць).
+* **Обсяг зберігання:** 50 ГБ для сирих/версіонованих даних у S3, бази PostgreSQL із векторними індексами `pgvector`, логів інференсу та артефактів моделей; 10 ГБ для Docker-образів у ECR.
+* **Обчислювальні обмеження:** один невеликий продакшн-контур без виділених GPU; усі оцінки не включають додаткові мережеві витрати на вихідний інтернет-трафік (data transfer out) і NAT Gateway (~$33/міс у разі повної приватної ізоляції підмереж без VPC Endpoints), а також резервне мультизонне дублювання (Multi-AZ).
+
+**FinOps-обґрунтування вибору конфігурації:**
+Прямий перенос 1-в-1 на важкі керовані сервіси Enterprise-рівня з розділу 6.2 (**Amazon MWAA**, **SageMaker Managed MLflow + Processing** та **Amazon EKS**) формує високий фіксований чек — **$1 297.12/міс** (**$15 565.44/рік**) навіть за низького трафіку 0.1–1 RPS, що у понад 4 рази перевищує закладену в розділі 4.2 стелю витрат **≤ $300/місяць**. Тому як цільовий хмарний розрахунок обрано **оптимізований Lean-стек AWS**, де важкі оркестратори й окремий кластер Kubernetes замінено на serverless-контейнери (**AWS Fargate + Amazon EventBridge**) без втрати функціональності, що знижує витрати у 6 разів — до **$213.73/міс** (**$2 564.76/рік**).
+
+* **Варіант A (Enterprise Managed) — посилання в AWS Pricing Calculator:** https://calculator.aws/#/estimate?id=d91569b30a74b2063bbbdb46d757bcf01c772eab
+
+![Скріншот 1 — Enterprise AWS ($1 297.12/міс)](images/aws_enterprise_1.png)
+![Скріншот 2 — Enterprise AWS (продовження)](images/aws_enterprise_2.png)
+
+* **Варіант B (Оптимізований Lean AWS, цільовий) — посилання в AWS Pricing Calculator:** https://calculator.aws/#/estimate?id=59ca246b97de1f14651e3f797dfec0c85cf3ef47
+
+![Скріншот 3 — Lean AWS ($213.73/міс)](images/aws_lean_1.png)
+![Скріншот 4 — Lean AWS (продовження)](images/aws_lean_2.png)
+
+**Порівняльна таблиця вартості двох варіантів (`eu-central-1`, On-Demand):**
+
+| Шар архітектури | Варіант A: Enterprise Managed (п. 6.2) | Вартість A ($/міс) | Варіант B: Оптимізований Lean AWS (цільовий) | Вартість B ($/міс) |
+| --- | --- | ---: | --- | ---: |
+| Об'єктне сховище даних | Amazon S3 Standard (50 ГБ, 150 тис. запитів) | $2.04 | Amazon S3 Standard (50 ГБ, 50k PUT / 100k GET) | $1.54 |
+| Оркестрація ETL та дрифт-задач | Amazon MWAA (`Small`, 1–2 workers, 2 schedulers) | $361.14 | Amazon EventBridge (`$0.00`) + AWS Fargate Scheduled Batch Tasks: ETL + Evidently (`$3.45`) | $3.45 |
+| Реляційна БД + Vector DB (RAG) | Amazon RDS for PostgreSQL (`db.t4g.small`, Single-AZ, 50 ГБ) | $78.39 | Amazon RDS for PostgreSQL (`db.t4g.small`, Single-AZ, 50 ГБ) | $78.39 |
+| Сховище ознак (Feature Store) | Amazon SageMaker Feature Store (1 ГБ, 1 КБ/запис) | $0.66 | Amazon SageMaker Feature Store (1 ГБ, 1 КБ/запис) | $0.66 |
+| Трекінг моделей та Model Monitor | Amazon SageMaker Managed MLflow (`Small`) + Processing (`ml.m5.xlarge`) | $648.59 | Self-hosted MLflow (включено у постійний Fargate) + Evidently (включено у Batch Fargate) | включено в Fargate |
+| Сервінг API та контейнери | Amazon EKS Control Plane (`$73.00`) + 2×EC2 `t3.medium` (`$75.79`) | $148.79 | AWS Fargate: 3 постійні задачі (ML API, LLM/RAG API, MLflow; 0.5 vCPU, 1 ГБ RAM, 24/7) | $62.17 |
+| Балансування трафіку | Elastic Load Balancing (1× Application Load Balancer) | $21.17 | Elastic Load Balancing (1× Application Load Balancer) | $21.17 |
+| Керований LLM API | Amazon Bedrock (`Claude Haiku 4.5`, ~10 800 запитів/міс) | $18.41 | Amazon Bedrock (`Claude Haiku 4.5`, ~10 800 запитів/міс) | $16.74 |
+| Збір метрик | Amazon Managed Service for Prometheus | $7.93 | Amazon Managed Service for Prometheus | $19.61 |
+| Дашборди моніторингу | Amazon Managed Grafana (1 Editor) | $9.00 | Amazon Managed Grafana (1 Editor) | $9.00 |
+| Сповіщення про інциденти | Amazon SNS (Standard, алерти) | $0.00 | Amazon SNS (Standard, алерти) | $0.00 |
+| Реєстр Docker-образів | Amazon ECR (10 ГБ) | $1.00 | Amazon ECR (10 ГБ) | $1.00 |
+| **РАЗОМ за місяць** | | **$1 297.12** | | **$213.73** |
+| **РАЗОМ за рік (12 міс.)** | | **$15 565.44** | | **$2 564.76** |
+
+*(Примітка: незначна різниця вартості Amazon Bedrock ($18.41 проти $16.74) зумовлена вибором маршрутизації інференсу In-Region проти Cross-Region/Global, а різниця у Prometheus ($7.93 проти $19.61) — відмінністю параметрів запитів до дашборду в калькуляторі.)*
+
+**Пояснення ролі кожного сервісу AWS та обґрунтування налаштувань:**
+* **Amazon S3 (Simple Storage Service):** виступає хмарним об'єктним сховищем із версіонуванням (аналог MinIO + DVC remote) для зберігання сирих новинних батчів, датасетів Parquet та артефактів моделей. Закладено 50 ГБ класу Standard та 50k PUT / 100k GET запитів — цього із запасом вистачає на річне зберігання зрізів даних (політика retention 12 місяців із п. 6.5) та регулярні читання під час перенавчання.
+* **Amazon RDS for PostgreSQL (із розширенням `pgvector`):** єдина керована реляційна БД, яка одночасно зберігає метадані MLflow, структуровані логи інференсу для аналізу дрифту та векторні ембедінги історичних статей для RAG-пошуку. Обрано інстанс `db.t4g.small` (2 vCPU, 2 ГБ RAM, Single-AZ) із диском 50 ГБ — достатньо для 0.1–10 RPS і ~210 тис. векторів без витрат на окрему векторну БД (відповідно до рішення у п. 7.1).
+* **Amazon SageMaker Feature Store:** виконує роль керованого аналога Feast, забезпечуючи point-in-time коректність історичних агрегатів авторів (`author_articles_30d`, `author_avg_headline_len_30d`, `author_top_category_90d`) та мілісекундне онлайн-читання під час `POST /predict`. Задано 1 ГБ сховища, середній розмір запису 1 КБ (мінімальний крок білінгу AWS), 50k записів і 100k читань на місяць — завдяки моделі оплати за фактичні операції сервіс коштує лише $0.66/міс.
+* **Amazon MWAA vs. Amazon EventBridge + AWS Fargate (Batch Tasks):** у Варіанті A керований Airflow (`MWAA Small`) вимагає постійної оплати мінімального кластера воркерів і планувальників 24/7 ($361.14/міс), хоча наші ETL- та дрифт-задачі запускаються лише раз на добу. У Варіанті B їх винесено у EventBridge (планувальник за розкладом, $0.00) та AWS Fargate Scheduled Tasks (2 задачі по 1 vCPU / 2 ГБ RAM на 1 год/добу → $3.45/міс), тобто оплачується виключно фактичний час виконання пакетних джобів.
+* **Amazon SageMaker Managed MLflow + Processing vs. Self-hosted MLflow + Evidently на Fargate:** у Варіанті A керований сервер трекінгу MLflow та виділений процесинг-інстанс `ml.m5.xlarge` для Model Monitor формують найбільшу статтю витрат ($648.59/міс). У Варіанті B реєстр і трекінг MLflow запускається як легкий контейнер на Fargate поверх уже оплачених RDS і S3, а моніторинг дрифту виконує контейнер Evidently за розкладом — це прибирає понад $600/міс фіксованих витрат без втрати відтворюваності й контролю якості.
+* **Amazon EKS + EC2 vs. AWS Fargate (постійні сервіси):** у Варіанті A сам Control Plane Kubernetes коштує фіксовано $73/міс плюс 2 робочі ноди `t3.medium` ($75.79/міс), що надмірно для 2–3 легких Python-сервісів. У Варіанті B три постійні контейнери (ML-сервіс, LLM/RAG-сервіс, MLflow) працюють на serverless AWS Fargate (`0.5 vCPU`, `1 ГБ RAM`, `20 ГБ` безкоштовного ефемерного сховища, 24/7) за $62.17/міс — цього повністю достатньо для CPU-моделі TF-IDF + Logistic Regression із затримкою ≤ 300 мс і без адміністрування серверів.
+* **Elastic Load Balancing (Application Load Balancer):** єдина точка входу (HTTPS/REST) для внутрішніх запитів редакційної CMS, яка маршрутизує трафік на `/predict`, перевіряє готовність контейнерів через `/health` та забезпечує безпростійні оновлення. Налаштовано 1 ALB під середній трафік до 1 RPS.
+* **Amazon Bedrock (`Anthropic: Claude Haiku 4.5`):** керований serverless LLM API з оплатою строго за використані токени, що замінює витратне утримання локальних GPU. Модель `Claude Haiku 4.5` обрана як оптимальний баланс між швидкістю відповіді (вкладається в бюджет ≤ 3 000 мс), якістю класифікації коротких текстів та низькою ціною (~$17–$18/міс при ~10.8k вибіркових викликів).
+* **Amazon Managed Service for Prometheus + Managed Grafana + SNS:** хмарний еквівалент стеку спостережуваності з Lab 4. Prometheus збирає метрики `/metrics` та результати дрифту кожні 15 секунд зі зберіганням 90 днів (без платного Managed Collector, щоб уникнути зайвих ~$30/міс); Grafana налаштована на 1 Editor (черговий ML-інженер, $9/міс); SNS відповідає за доставку алертів у Slack/Telegram/Email і на нашому обсязі (~1 000 подій/міс) не створює додаткових витрат ($0.00/міс).
+* **Amazon ECR (Elastic Container Registry):** приватне сховище Docker-образів, у яке CI-пайплайн (GitHub Actions) публікує нові версії ML- та LLM-сервісів. Закладено 10 ГБ для зберігання актуальних і попередніх релізів (для швидкого відкату), що коштує $1.00/міс, а передача образів усередині регіону `eu-central-1` є безкоштовною.
+
+Обрана Lean-конфігурація (**$213.73/міс**, або **~$247/міс** з урахуванням NAT Gateway) впевнено вкладається у закладений бюджет **≤ $300/міс** із запасом на пікові новинні події та зростання кількості LLM-запитів, зберігаючи при цьому чіткий шлях масштабування до Enterprise-стеку (`MWAA` + `EKS`) при зростанні потоку понад 10–20 RPS.
+
+### 6.8. Власники даних та контракти (Upstream / Downstream)
+
+| Сторона взаємодії | Власник (Owner) | Контракт (схема та формат) | SLA та умови взаємодії |
+| --- | --- | --- | --- |
+| Upstream (Постачальник даних) | Команда редакційної CMS / агрегації контенту (у навчальному проєкті — публічний архів HuffPost v3, що завантажується через ETL) | JSON Lines / Parquet; обов’язкові непорожні поля: `headline` (string, ≥ 5 символів), `date` (ISO `YYYY-MM-DD`), `category` (для історичних міток зі стабільного довідника рубрик); опціональні: `short_description`, `authors`. | Попередження про зміну схеми або переліку рубрик щонайменше за 14 днів. Якщо у вхідному батчі порушено схему або частка порожніх `headline` > 5%, етап `validate` в Airflow зупиняє пайплайн (fail fast), не пропускаючи зіпсовані дані у навчання. |
+| Downstream (Споживач прогнозів) | Команда CMS та сервіс формування стрічки новин / рекомендацій | Синхронний REST API `POST /predict`: приймає JSON (`headline`, `short_description`, `authors`, `timestamp`), повертає JSON (`category`, `confidence`, `top_k`, `model_version`, `latency_ms`) або статус `NEEDS_MANUAL_REVIEW`. | Доступність ≥ 99.5%, затримка p95 ≤ 300 мс. Зворотна сумісність JSON-контракту (нові поля лише додаються). При недоступності API споживач застосовує узгоджений fallback — направлення статті в ручну чергу редактора. |
+
+### 6.9. Ризики та їх мінімізація (Risks & Mitigations)
+
+| Ризик | Потенційний наслідок | Спосіб мінімізації (Mitigation) |
+| --- | --- | --- |
+| Мовний і тематичний дрифт (Concept / Data Drift) — поява нових подій, термінів, криз (напр., пандемія, вибори) | Поступове падіння Macro-F1 на свіжих новинах | Регулярний моніторинг дрифту фіч і прогнозів (Evidently CronJob), алерт ML-інженеру та перенавчання моделі на нових батчах через Airflow |
+| Зміна або злиття рубрик виданням (Label / Schema Drift) *(реально траплялося у датасеті)* | Збій навчання або неконсистентні класи у прогнозах | Фіксований довідник цільових категорій і автоматична перевірка схеми та допустимих значень на кроці `validate` в Airflow |
+| Холодний старт для нових авторів | Відсутність запису в Feast може призвести до NaN і помилок під час інференсу | Жорсткі значення за замовчуванням (`0`, глобальне середнє, `"UNKNOWN"`), однаково реалізовані на етапах навчання та сервінгу |
+| Репутаційна помилка класифікації (напр., новина про трагедію потрапляє в `COMEDY` чи `ENTERTAINMENT`) | Втрата довіри читачів, репутаційні збитки медіа | Поріг впевненості (`confidence < 0.45` → `NEEDS_MANUAL_REVIEW`), перевірка матриці помилок перед промоушеном і миттєвий ручний override редактором у CMS |
+| Збій або перевищення бюджету зовнішнього LLM API | Відмова LLM/RAG-сервісу або неконтрольовані витрати | Жорсткі ліміти `max_tokens`, таймаути, вибірковий виклик LLM; при недоступності LLM основний ML-сервіс `/predict` продовжує працювати автономно |
+| Брак RAM у локальному середовищі (Docker + Minikube + моніторинг) | Аварійна зупинка подів (`OOMKilled`), нестабільна робота кластера | Легка CPU-модель (TF-IDF + Logistic Regression), `pgvector` всередині спільного PostgreSQL, зовнішній LLM API замість локального vLLM та чіткі `resources.limits` у Kubernetes |
+
+## 7. Додаток
+
+### 7.1. Відхилені альтернативи (Rejected Choices)
+
+| Відхилена альтернатива | Плюси | Мінуси | Причина відмови |
+| --- | --- | --- | --- |
+| Локальний інференс LLM (vLLM / Unsloth) замість зовнішнього LLM API *(архітектура)* | Повна приватність даних; відсутність оплати за токени | Потребує виділеної NVIDIA GPU (або ≥ 7 ГБ RAM на CPU навіть для малої 0.5B моделі, що конкурує за пам’ять із Minikube та поступається якістю); складніша підтримка | Датасет HuffPost є відкритим (немає вимоги тримати тексти суворо локально), а тонкий сервіс із викликом LLM API забезпечує вищу якість, стабільну роботу поруч із Minikube та низьку вартість (~$17–18/міс) |
+| Виділена векторна БД (Qdrant) замість `pgvector` у PostgreSQL *(інструмент)* | Висока продуктивність на мільйонах векторів; зручний вбудований UI | Додатковий окремий сервіс і контейнер, більше споживання RAM, окреме адміністрування та вища вартість у хмарі | PostgreSQL уже є обов’язковою частиною стеку (для Airflow та MLflow), а для нашого обсягу новинних статей розширення `pgvector` повністю покриває потреби пошуку без ускладнення інфраструктури |
+
+### 7.2. Experiment Results
+Буде заповнено після виконання лабораторної 2, можливо оновлення після 3 лабораторної.
+
+### 7.3. Performance Benchmarks
+Буде заповнено після виконання лабораторної 3 та 4.
+
+### 7.4. План розвитку / Roadmap
+* **Lab 2 (Пайплайни даних, версіонування, бейзлайн і MLflow):** додасть версіонування датасету HuffPost через DVC + MinIO, ідемпотентний ETL-пайплайн в Apache Airflow 3 із перевірками якості, сховище ознак Feast із point-in-time коректністю, навчання бейзлайну та базової ML-моделі й реєстрацію чемпіона в MLflow із повним відстеженням походження (lineage).
+* **Lab 3 (LLM-бейзлайн і RAG-пошук):** додасть відтворюваний пайплайн індексації та пошуку по текстах новин HuffPost у `pgvector`, версіоновані промпти для LLM-класифікації в MLflow, оцінку якості пошуку (Hit Rate, MRR) і відповідей та фактичні вимірювання затримки й вартості запитів.
+* **Lab 4 (Сервінг у Minikube, моніторинг і дрифт):** контейнеризує ML- та LLM-сервіси, розгорне їх разом із MLflow, Prometheus, Grafana та регулярним джобом Evidently у локальному кластері Minikube, а також налаштує детекцію дрифту з доставкою реального алерту людині.
+
+
+===== FILE: feature_repo/feature_store.yaml =====
+
+project: news_classifier
+provider: local
+registry: ../data/features/registry.db
+online_store:
+  type: sqlite
+  path: ../data/features/online_store.db
+offline_store:
+  type: file
+entity_key_serialization_version: 3
+
+
+===== FILE: feature_repo/features.py =====
+
+"""Feast entity and FeatureView definitions for author historical features."""
+
+from datetime import timedelta
+from pathlib import Path
+
+from feast import Entity, FeatureView, Field, FileSource
+from feast.types import Float64, Int64, String
+from feast.value_type import ValueType
+
+PROJECT_ROOT = Path(__file__).resolve().parent.parent
+PARQUET_PATH = (PROJECT_ROOT / "data" / "features" / "author_features.parquet").as_posix()
+
+author = Entity(
+    name="author",
+    join_keys=["author_id"],
+    value_type=ValueType.STRING,
+    description="Normalized primary author identifier of a news article",
+)
+
+author_features_source = FileSource(
+    name="author_features_source",
+    path=PARQUET_PATH,
+    timestamp_field="event_timestamp",
+    created_timestamp_column="created_at",
+)
+
+author_stats_fv = FeatureView(
+    name="author_stats",
+    entities=[author],
+    ttl=timedelta(days=90),
+    schema=[
+        Field(name="author_articles_30d", dtype=Int64),
+        Field(name="author_avg_headline_len_30d", dtype=Float64),
+        Field(name="author_top_category_90d", dtype=String),
+        Field(name="feature_version", dtype=String),
+    ],
+    online=True,
+    source=author_features_source,
+)
+
+
+===== FILE: pyproject.toml =====
+
+[project]
+name = "dynamic-news-classification"
+version = "0.1.0"
+description = "End-to-end MLOps system for dynamic news article classification with ML and LLM/RAG"
+readme = "README.md"
+requires-python = ">=3.12"
+dependencies = [
+    "dvc[s3]>=3.67.1",
+    "feast>=0.68.0",
+    "scikit-learn>=1.9.1",
+]
+
+[dependency-groups]
+dev = [
+    "pre-commit>=4.0.0",
+    "ruff>=0.9.0",
+]
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "SIM"]
+
+
+===== FILE: scripts/demo_feast_pit.py =====
+
+"""Demonstrates point-in-time correctness in Feast offline retrieval."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import pandas as pd
+from feast import FeatureStore
+
+PROJECT_ROOT = Path(__file__).resolve().parent.parent
+PARQUET_PATH = PROJECT_ROOT / "data" / "features" / "author_features.parquet"
+FEATURE_REPO_PATH = PROJECT_ROOT / "feature_repo"
+
+
+def main() -> None:
+    df = pd.read_parquet(PARQUET_PATH)
+    df["event_timestamp"] = pd.to_datetime(df["event_timestamp"], utc=True)
+
+    # Знаходимо автора (окрім '__unknown__'), для якого є щонайменше два зрізи
+    # зі зміненою кількістю статей, щоб наочно показати відсутність зазирання в майбутнє.
+    candidates = df[df["author_id"] != "__unknown__"].sort_values(["author_id", "event_timestamp"])
+    chosen_author: str | None = None
+    author_rows = pd.DataFrame()
+
+    for author_id, group in candidates.groupby("author_id"):
+        if len(group) >= 2 and group["author_articles_30d"].nunique() > 1:
+            chosen_author = str(author_id)
+            author_rows = group.reset_index(drop=True)
+            break
+
+    if chosen_author is None:
+        multi = candidates.groupby("author_id").filter(lambda g: len(g) >= 2)
+        if multi.empty:
+            raise RuntimeError(
+                "У author_features.parquet менше двох часових зрізів. "
+                "Запустіть ETL щонайменше для 2 місяців (напр. 2012-01 та 2012-02)."
+            )
+        chosen_author = str(multi.iloc[0]["author_id"])
+        author_rows = multi[multi["author_id"] == chosen_author].reset_index(drop=True)
+
+    t1: pd.Timestamp = author_rows.loc[0, "event_timestamp"]
+    t2: pd.Timestamp = author_rows.loc[1, "event_timestamp"]
+    t_between = t1 + (t2 - t1) / 2
+
+    print("=== 1. Два послідовні рядки фіч у Feature Table ===")
+    cols = [
+        "author_id",
+        "event_timestamp",
+        "author_articles_30d",
+        "author_avg_headline_len_30d",
+        "author_top_category_90d",
+        "feature_version",
+    ]
+    print(author_rows[cols].to_string(index=False))
+
+    entity_df = pd.DataFrame(
+        {
+            "author_id": [chosen_author],
+            "event_timestamp": [t_between],
+        }
+    )
+    print("\n=== 2. Entity DataFrame із міткою часу між t1 та t2 ===")
+    print(entity_df.to_string(index=False))
+
+    store = FeatureStore(repo_path=str(FEATURE_REPO_PATH))
+    pit_df = store.get_historical_features(
+        entity_df=entity_df,
+        features=[
+            "author_stats:author_articles_30d",
+            "author_stats:author_avg_headline_len_30d",
+            "author_stats:author_top_category_90d",
+            "author_stats:feature_version",
+        ],
+    ).to_df()
+
+    print("\n=== 3. Результат Feast get_historical_features (повернуто рядок t1) ===")
+    print(pit_df.to_string(index=False))
+
+
+if __name__ == "__main__":
+    main()
+
+
+===== FILE: scripts/train_baseline.py =====
+
+"""Скрипт порівняння бейзлайну на правилах та ML-моделі на розбитті без витоку даних.
+
+Послідовно завантажує очищені новини, приєднує віконні ознаки авторів через Feast
+(point-in-time join), ділить датасет за часом (2012–2014 / 2015 / 2016), навчає
+KeywordRuleBaseline та LogisticRegression, зберігає JSON-звіт із метриками та
+виводить у консоль готову Markdown-таблицю для документації.
+"""
+
+from __future__ import annotations
+
+import json
+import sys
+from pathlib import Path
+
+PROJECT_ROOT = Path(__file__).resolve().parent.parent
+SRC_DIR = PROJECT_ROOT / "src"
+if str(SRC_DIR) not in sys.path:
+    sys.path.insert(0, str(SRC_DIR))
+
+from news_classifier.modeling import (  # noqa: E402
+    CATEGORICAL_COLS,
+    NUMERIC_COLS,
+    TEXT_COL,
+    KeywordRuleBaseline,
+    attach_feast_features,
+    build_ml_pipeline,
+    evaluate_predictions,
+    impute_author_fallbacks,
+    load_cleaned_news,
+    split_by_time,
+)
+
+RAW_DATA_PATH = PROJECT_ROOT / "data" / "raw" / "News_Category_Dataset_v3.json"
+FEATURE_REPO_DIR = PROJECT_ROOT / "feature_repo"
+PARQUET_PATH = PROJECT_ROOT / "data" / "features" / "author_features.parquet"
+METRICS_OUT_PATH = PROJECT_ROOT / "data" / "processed" / "baseline_metrics.json"
+
+
+def main() -> None:
+    """Запускає повний цикл підготовки вибірки, навчання двох моделей та оцінки метрик."""
+    print("1. Завантаження та очищення даних (без поля link)...")
+    raw_df = load_cleaned_news(RAW_DATA_PATH)
+
+    print("2. Приєднання історичних ознак авторів через Feast (point-in-time join)...")
+    df = attach_feast_features(
+        raw_df,
+        feature_repo_dir=FEATURE_REPO_DIR,
+        parquet_path=PARQUET_PATH,
+    )
+
+    print("3. Часове розбиття без витоку даних (Train 2012-2014 | Val 2015 | Test 2016)...")
+    train_df, val_df, test_df = split_by_time(df)
+    train_df, val_df, test_df = impute_author_fallbacks(train_df, val_df, test_df)
+
+    feature_cols = [TEXT_COL, *NUMERIC_COLS, *CATEGORICAL_COLS]
+    X_train, y_train = train_df[feature_cols], train_df["category"]
+    X_val, y_val = val_df[feature_cols], val_df["category"]
+    X_test, y_test = test_df[feature_cols], test_df["category"]
+
+    print(
+        f"   Розміри вибірок: Train={len(train_df)}, Validation={len(val_df)}, Test={len(test_df)}"
+    )
+
+    print("4. Навчання та оцінка Rule-based Baseline (Keyword + Majority Class)...")
+    baseline = KeywordRuleBaseline().fit(X_train, y_train)
+    base_train = evaluate_predictions(y_train, baseline.predict(X_train))
+    base_val = evaluate_predictions(y_val, baseline.predict(X_val))
+    base_test = evaluate_predictions(y_test, baseline.predict(X_test))
+
+    print("5. Навчання та оцінка ML-моделі (TF-IDF + Feast features + Logistic Regression)...")
+    ml_model = build_ml_pipeline(max_features=25000, c_reg=2.0).fit(X_train, y_train)
+    ml_train = evaluate_predictions(y_train, ml_model.predict(X_train))
+    ml_val = evaluate_predictions(y_val, ml_model.predict(X_val))
+    ml_test = evaluate_predictions(y_test, ml_model.predict(X_test))
+
+    report = {
+        "split": {
+            "train": {"period": "2012-01-01..2014-12-31", "rows": len(train_df)},
+            "validation": {"period": "2015-01-01..2015-12-31", "rows": len(val_df)},
+            "test": {"period": "2016-01-01..2016-12-31", "rows": len(test_df)},
+        },
+        "rule_baseline": {"train": base_train, "validation": base_val, "test": base_test},
+        "logistic_regression": {"train": ml_train, "validation": ml_val, "test": ml_test},
+    }
+    METRICS_OUT_PATH.parent.mkdir(parents=True, exist_ok=True)
+    METRICS_OUT_PATH.write_text(json.dumps(report, indent=2), encoding="utf-8")
+
+    rows = [
+        ("Rule-based Baseline (Keywords)", "Train (2012-2014)", base_train, False),
+        ("ML Baseline (TF-IDF + Feast + LogReg)", "Train (2012-2014)", ml_train, True),
+        ("Rule-based Baseline (Keywords)", "Validation (2015)", base_val, False),
+        ("ML Baseline (TF-IDF + Feast + LogReg)", "Validation (2015)", ml_val, True),
+        ("Rule-based Baseline (Keywords)", "Test (2016)", base_test, False),
+        ("ML Baseline (TF-IDF + Feast + LogReg)", "Test (2016)", ml_test, True),
+    ]
+
+    # 1. Вирівняна таблиця для зручного перегляду в консолі
+    sep = "+" + "-" * 39 + "+" + "-" * 19 + "+" + "-" * 12 + "+" + "-" * 13 + "+" + "-" * 10 + "+"
+    header = (
+        f"| {'Модель':<37} | {'Вибірка':<17} "
+        f"| {'Macro-F1':>10} | {'Weighted-F1':>11} | {'Accuracy':>8} |"
+    )
+    print("\n=== Зведена таблиця метрик (консольний вигляд) ===")
+    print(sep)
+    print(header)
+    print(sep)
+    for idx, (model_name, split_name, metrics, _) in enumerate(rows):
+        print(
+            f"| {model_name:<37} | {split_name:<17} "
+            f"| {metrics['macro_f1']:>10.4f} | {metrics['weighted_f1']:>11.4f} "
+            f"| {metrics['accuracy']:>8.4f} |"
+        )
+        if idx % 2 == 1:
+            print(sep)
+
+    # 2. Сира Markdown-таблиця для копіювання в README.md
+    print("\n=== Markdown-таблиця для копіювання в README.md ===")
+    print("| Модель | Вибірка | Macro-F1 (основна) | Weighted-F1 | Accuracy |")
+    print("| --- | --- | ---: | ---: | ---: |")
+    for model_name, split_name, metrics, is_ml in rows:
+        macro_str = f"**{metrics['macro_f1']:.4f}**" if is_ml else f"{metrics['macro_f1']:.4f}"
+        print(
+            f"| {model_name} | {split_name} "
+            f"| {macro_str} | {metrics['weighted_f1']:.4f} | {metrics['accuracy']:.4f} |"
+        )
+
+
+if __name__ == "__main__":
+    main()
+
+
+===== FILE: src/news_classifier/etl.py =====
+
+import logging
+import os
+from datetime import timedelta
+
+import pandas as pd
+from sqlalchemy import create_engine, inspect, text
+
+logger = logging.getLogger(__name__)
+
+
+def extract_batch(
+    start_date,
+    finish_date,
+    input_path="/opt/airflow/data/raw/News_Category_Dataset_v3.json",
+    output_dir: str = "/opt/airflow/data/processed/staging",
+) -> str:
+    """
+    Читає News_Category_Dataset_v3.json (JSON Lines), робить зріз по датах
+    (start_date, finish_date] і зберігає у parquet.
+    Рядки з некоректною датою (errors="coerce" → NaT) не потрапляють
+    у зріз і не з'являються в parquet.
+    Повертає повний шлях до створеного файлу.
+    """
+    start_ts = pd.Timestamp(start_date)
+    finish_ts = pd.Timestamp(finish_date)
+
+    df = pd.read_json(input_path, lines=True)
+    df["date"] = pd.to_datetime(df["date"], errors="coerce")
+
+    mask = (df["date"] >= start_ts) & (df["date"] < finish_ts)
+    df_batch = df.loc[mask].copy()
+    os.makedirs(output_dir, exist_ok=True)
+
+    if df_batch.empty:
+        raise ValueError(
+            f"Порожній зріз {start_ts.date()}..{finish_ts.date()} — "
+            f"перевірте вхідні дати або {input_path}"
+        )
+
+    output_path = os.path.join(
+        output_dir,
+        f"{start_ts.date()}_{finish_ts.date()}_extracted.parquet",
+    )
+
+    df_batch.to_parquet(
+        output_path,
+        engine="pyarrow",  # або "fastparquet"
+        index=False,
+        compression="snappy",
+    )
+
+    return output_path
+
+
+def validate_batch(extracted_path, start_date, end_date) -> str:
+    """
+    Валідує staging-паркет від extract_batch.
+
+    Перевірки:
+      - колонки == {link, headline, category, short_description, authors, date};
+      - len(df) > 0;
+      - немає NaT у 'date';
+      - усі дати в (start_date, end_date] — та сама семантика, що в extract_batch;
+      - 'category' — 0% порожніх;
+      - 'headline' — <= 5% порожніх.
+
+    Повертає extracted_path, якщо все ОК; інакше raise ValueError.
+    """
+    df = pd.read_parquet(extracted_path)
+    expected = ["link", "headline", "category", "short_description", "authors", "date"]
+    is_valid = set(df.columns) == set(expected)
+
+    if not is_valid:
+        raise ValueError(
+            f"Неправильний набір колонок. Очікувались: {expected}, отримані: {list(df.columns)}"
+        )
+
+    if len(df) == 0:
+        raise ValueError("Кількість рядків 0")
+
+    dates = pd.to_datetime(df["date"], errors="coerce")
+    if dates.isna().any():
+        bad_rows = df.index[dates.isna()].tolist()
+        raise ValueError(f"Знайдено биті або порожні дати (NaT) у рядках: {bad_rows}")
+
+    start_dt = pd.to_datetime(start_date)
+    end_dt = pd.to_datetime(end_date)
+    out_of_bounds = (dates < start_dt) | (dates >= end_dt)
+
+    if out_of_bounds.any():
+        bad_dates = dates[out_of_bounds].tolist()
+        sample = bad_dates[:10]
+        raise ValueError(
+            f"Дати виходять за межі ({start_date}, {end_date}]: "
+            f"{len(bad_dates)} шт., напр. {sample}"
+        )
+
+    # Допоміжна функція: вважає порожніми NaN, None, "" та рядки з одних пробілів
+    def is_empty(series: pd.Series) -> pd.Series:
+        return series.isna() | series.astype("string").str.strip().eq("")
+
+    cat_empty_count = is_empty(df["category"]).sum()
+    if cat_empty_count > 0:
+        raise ValueError(
+            f"Колонка 'category' містить порожні значення ({cat_empty_count} шт.), очікується 0%."
+        )
+
+    headline_null_rate = is_empty(df["headline"]).mean()
+    if headline_null_rate > 0.05:
+        raise ValueError(
+            f"Частка порожніх значень у 'headline' становить"
+            f"{headline_null_rate:.2%}, що більше ліміту 5%."
+        )
+    return extracted_path
+
+
+def transform_batch(validated_path, start_date, end_date) -> str:
+    """
+    Читає validated-паркет, очищає та приводить до цільової схеми cleaned_news,
+    зберігає у transformed-паркет.
+
+    Трансформації:
+      - видаляє 'link' (захист від data leakage);
+      - NaN у текстових полях → "", плюс .strip();
+      - 'category' → .upper();
+      - відкидає рядки з порожнім 'headline';
+      - 'date' → 'article_date' (datetime.date);
+      - 'author_id' — перший автор до коми, .strip().lower(), або "__unknown__";
+      - додає 'batch_month' — YYYY-MM місяця, до якого належить батч (з end_date)
+        і 'loaded_at' (UTC, naive).
+
+    Повертає шлях до створеного transformed parquet.
+    """
+    df = pd.read_parquet(validated_path)
+
+    # 1. link — геть (data leakage)
+    df = df.drop(columns=["link"], errors="ignore")
+
+    # 2. Текстові поля: NaN → "" і strip
+    text_cols = ["headline", "short_description", "category", "authors"]
+    for col in text_cols:
+        df[col] = df[col].fillna("").astype("string").str.strip()
+
+    # 3. category → UPPER
+    df["category"] = df["category"].str.upper()
+
+    # 4. Відкинути порожні headline (після strip)
+    before = len(df)
+    df = df[df["headline"] != ""].copy()
+    dropped = before - len(df)
+    if df.empty:
+        raise ValueError(
+            f"Після видалення порожніх headline не лишилось рядків (відкинуто {dropped} з {before})"
+        )
+
+    # 5. date → article_date (тип datetime.date)
+    df["article_date"] = pd.to_datetime(df["date"]).dt.date
+    df = df.drop(columns=["date"])
+
+    # 6. author_id
+    def _first_author(raw: str) -> str:
+        if not raw:
+            return "__unknown__"
+        first = raw.split(",")[0].strip().lower()
+        return first if first else "__unknown__"
+
+    df["author_id"] = df["authors"].map(_first_author)
+
+    # 7. batch_month з article_date
+    df["batch_month"] = pd.Timestamp(start_date).strftime("%Y-%m")
+
+    # 8. loaded_at — UTC, naive (щоб PostgreSQL TIMESTAMP без сюрпризів)
+    df["loaded_at"] = pd.Timestamp.now(tz="UTC").tz_localize(None)
+
+    # 9. Фіксований набір колонок
+    target_cols = [
+        "article_date",
+        "headline",
+        "short_description",
+        "category",
+        "authors",
+        "author_id",
+        "batch_month",
+        "loaded_at",
+    ]
+    df = df[target_cols]
+
+    # 10. Зберегти
+    output_dir = "/opt/airflow/data/processed/staging"
+    os.makedirs(output_dir, exist_ok=True)
+    output_path = os.path.join(
+        output_dir,
+        f"{pd.Timestamp(start_date).date()}_{pd.Timestamp(end_date).date()}_transformed.parquet",
+    )
+
+    df.to_parquet(
+        output_path,
+        engine="pyarrow",
+        index=False,
+        compression="snappy",
+    )
+
+    return output_path
+
+
+_DDL_TABLE = """
+CREATE TABLE IF NOT EXISTS cleaned_news (
+    id              BIGSERIAL PRIMARY KEY,
+    article_date    DATE         NOT NULL,
+    headline        TEXT         NOT NULL,
+    short_description TEXT,
+    category        VARCHAR(64)  NOT NULL,
+    authors         TEXT,
+    author_id       TEXT         NOT NULL,
+    batch_month     VARCHAR(7)   NOT NULL,
+    loaded_at       TIMESTAMP    NOT NULL
+);
+"""
+
+_DDL_INDEX = """
+CREATE INDEX IF NOT EXISTS idx_cleaned_news_article_date
+    ON cleaned_news (article_date);
+"""
+
+
+def load_batch(transformed_path, start_date, end_date) -> dict:
+    """
+    Ідемпотентно завантажує transformed-паркет у PostgreSQL (cleaned_news).
+
+    В одній транзакції:
+      1) DELETE FROM cleaned_news WHERE article_date > :start AND article_date <= :end;
+      2) INSERT свіжі рядки з df (append);
+      3) COUNT(*) за інтервал + COUNT(*) по всій таблиці.
+
+    Границі (start, end] — та сама семантика, що в extract_batch.
+
+    Повертає dict зі статистикою для quality_check_batch.
+    """
+    db_url = os.environ["NEWS_DB_URL"]
+    engine = create_engine(db_url, future=True)
+
+    df = pd.read_parquet(transformed_path)
+    start_d = pd.Timestamp(start_date).date()
+    end_d = pd.Timestamp(end_date).date()
+
+    # DDL — окремою транзакцією (не критично, але чистіше)
+    with engine.begin() as conn:
+        conn.execute(text(_DDL_TABLE))
+        conn.execute(text(_DDL_INDEX))
+
+    # Основна транзакція: delete + insert + counts
+    with engine.begin() as conn:
+        # (1) прибираємо старі рядки за інтервал (start, end]
+        deleted = conn.execute(
+            text("DELETE FROM cleaned_news WHERE article_date >= :start AND article_date < :end"),
+            {"start": start_d, "end": end_d},
+        ).rowcount
+
+        # (2) вставляємо свіжі
+        df.to_sql(
+            "cleaned_news",
+            conn,
+            if_exists="append",
+            index=False,
+            method="multi",
+            chunksize=1000,
+        )
+
+        # (3) статистика — той самий інтервал, що й DELETE
+        interval_rows = conn.execute(
+            text(
+                "SELECT COUNT(*) FROM cleaned_news "
+                "WHERE article_date >= :start AND article_date < :end"
+            ),
+            {"start": start_d, "end": end_d},
+        ).scalar_one()
+
+        total_rows = conn.execute(text("SELECT COUNT(*) FROM cleaned_news")).scalar_one()
+
+    stats = {
+        "start_date": str(start_d),
+        "end_date": str(end_d),
+        "expected_rows": int(len(df)),
+        "deleted_rows": int(deleted),
+        "interval_rows": int(interval_rows),
+        "total_rows": int(total_rows),
+    }
+    logger.info("load_batch done: %s", stats)
+    return stats
+
+
+def quality_check_batch(load_stats) -> dict:
+    """
+    Перевіряє таблицю cleaned_news після load_batch.
+
+    Перевірки:
+      1. У cleaned_news немає колонки 'link'.
+      2. interval_rows > 0 і == expected_rows (з load_stats).
+      3. Немає порожніх headline / category за інтервал.
+      4. Немає headline з довжиною <= 0 символів за інтервал.
+      5. category повністю у верхньому регістрі (upper_ratio == 1).
+
+    На будь-який фейл — raise ValueError.
+    На успіх — лог + dict зі статистикою.
+    """
+    start_d = pd.Timestamp(load_stats["start_date"]).date()
+    end_d = pd.Timestamp(load_stats["end_date"]).date()
+    expected = int(load_stats["expected_rows"])
+
+    db_url = os.environ["NEWS_DB_URL"]
+    engine = create_engine(db_url, future=True)
+
+    # Інтервал має збігатися з load_batch: (start, end]
+    interval_cond = "article_date >= :start AND article_date < :end"
+    params = {"start": start_d, "end": end_d}
+
+    # 1. Немає колонки 'link'
+    insp = inspect(engine)
+    columns = [c["name"] for c in insp.get_columns("cleaned_news")]
+    if "link" in columns:
+        raise ValueError(f"У cleaned_news знайдено заборонену колонку 'link'. Колонки: {columns}")
+
+    with engine.connect() as conn:
+        # 2. Кількість рядків за інтервал
+        interval_rows = conn.execute(
+            text(f"SELECT COUNT(*) FROM cleaned_news WHERE {interval_cond}"),
+            params,
+        ).scalar_one()
+
+        if interval_rows == 0:
+            raise ValueError(f"У cleaned_news 0 рядків за інтервал ({start_d}, {end_d}]")
+        if interval_rows != expected:
+            raise ValueError(
+                f"interval_rows={interval_rows} != expected_rows={expected}. "
+                f"Можлива часткова вставка або зайві рядки в інтервалі."
+            )
+
+        # 3. Порожні headline / category
+        empty_headline = conn.execute(
+            text(
+                f"SELECT COUNT(*) FROM cleaned_news "
+                f"WHERE {interval_cond} "
+                f"  AND (headline IS NULL OR TRIM(headline) = '')"
+            ),
+            params,
+        ).scalar_one()
+        if empty_headline > 0:
+            raise ValueError(f"Порожніх headline за інтервал: {empty_headline} шт.")
+
+        empty_category = conn.execute(
+            text(
+                f"SELECT COUNT(*) FROM cleaned_news "
+                f"WHERE {interval_cond} "
+                f"  AND (category IS NULL OR TRIM(category) = '')"
+            ),
+            params,
+        ).scalar_one()
+        if empty_category > 0:
+            raise ValueError(f"Порожніх category за інтервал: {empty_category} шт.")
+
+        # 4. headline_len_chars <= 0
+        short_headline = conn.execute(
+            text(
+                f"SELECT COUNT(*) FROM cleaned_news "
+                f"WHERE {interval_cond} "
+                f"  AND LENGTH(TRIM(headline)) <= 0"
+            ),
+            params,
+        ).scalar_one()
+        if short_headline > 0:
+            raise ValueError(f"headline з довжиною <= 0: {short_headline} шт.")
+
+        # 5. category — усі у верхньому регістрі (upper_ratio == 1)
+        non_upper_category = conn.execute(
+            text(
+                f"SELECT COUNT(*) FROM cleaned_news "
+                f"WHERE {interval_cond} "
+                f"  AND category <> UPPER(category)"
+            ),
+            params,
+        ).scalar_one()
+        if non_upper_category > 0:
+            raise ValueError(f"category не у верхньому регістрі: {non_upper_category} шт.")
+
+        # Додатково — середній upper_ratio headline (для логу, не для фейлу)
+        upper_ratio_avg = conn.execute(
+            text(
+                f"""
+                SELECT AVG(
+                    (LENGTH(headline)
+                     - LENGTH(REGEXP_REPLACE(headline, '[A-Z]', '', 'g')))
+                    ::float / NULLIF(LENGTH(headline), 0)
+                )
+                FROM cleaned_news
+                WHERE {interval_cond}
+                """
+            ),
+            params,
+        ).scalar()
+
+    result = {
+        "ok": True,
+        "start_date": str(start_d),
+        "end_date": str(end_d),
+        "expected_rows": expected,
+        "interval_rows": int(interval_rows),
+        "total_rows": load_stats.get("total_rows"),
+        "uppercase_ratio_avg": float(upper_ratio_avg or 0.0),
+    }
+    logger.info("quality_check_batch OK: %s", result)
+    return result
+
+
+_DDL_FEATURE_TABLE = """
+CREATE TABLE IF NOT EXISTS author_features (
+    author_id                   TEXT             NOT NULL,
+    event_timestamp             TIMESTAMPTZ      NOT NULL,
+    author_articles_30d         INTEGER          NOT NULL,
+    author_avg_headline_len_30d DOUBLE PRECISION NOT NULL,
+    author_top_category_90d     VARCHAR(64)      NOT NULL,
+    feature_version             VARCHAR(16)      NOT NULL,
+    created_at                  TIMESTAMPTZ      NOT NULL,
+    PRIMARY KEY (author_id, event_timestamp, feature_version)
+);
+"""
+
+
+def build_feature_table(
+    start_date: str,
+    end_date: str,
+    feature_version: str = "v1",
+    parquet_path: str = "/opt/airflow/data/features/author_features.parquet",
+) -> dict:
+    """
+    Ідемпотентно обчислює віконні ознаки авторів станом на кінець батчу (end_date)
+    суворо без зазирання в майбутнє (article_date < end_date), оновлює таблицю
+    author_features у PostgreSQL та експортує зріз у Parquet для Feast.
+    """
+    db_url = os.environ["NEWS_DB_URL"]
+    engine = create_engine(db_url, future=True)
+
+    end_ts = pd.Timestamp(end_date, tz="UTC")
+    end_d = end_ts.date()
+    start_90d = end_d - timedelta(days=90)
+    start_30d = end_d - timedelta(days=30)
+
+    query = text(
+        """
+        SELECT article_date, headline, category, author_id
+        FROM cleaned_news
+        WHERE article_date >= :start_90d
+          AND article_date < :end_d
+        """
+    )
+
+    with engine.connect() as conn:
+        df = pd.read_sql(query, conn, params={"start_90d": start_90d, "end_d": end_d})
+
+    if df.empty:
+        raise ValueError(f"У cleaned_news немає даних до {end_d} для побудови таблиці фіч.")
+
+    df["article_date"] = pd.to_datetime(df["article_date"]).dt.date
+    df["headline_len"] = df["headline"].fillna("").str.len()
+    global_avg_len = float(df["headline_len"].mean())
+
+    authors = sorted(df["author_id"].dropna().unique().tolist())
+
+    df_30d = df[df["article_date"] >= start_30d]
+    stats_30d = df_30d.groupby("author_id", as_index=True).agg(
+        author_articles_30d=("headline", "count"),
+        author_avg_headline_len_30d=("headline_len", "mean"),
+    )
+
+    cat_counts = (
+        df.groupby(["author_id", "category"], as_index=False)
+        .size()
+        .sort_values(["author_id", "size", "category"], ascending=[True, False, True])
+    )
+    top_cat_90d = cat_counts.drop_duplicates(subset=["author_id"]).set_index("author_id")[
+        "category"
+    ]
+
+    features_df = pd.DataFrame({"author_id": authors})
+    features_df = features_df.merge(stats_30d, on="author_id", how="left")
+    features_df["author_articles_30d"] = (
+        features_df["author_articles_30d"].fillna(0).astype("int64")
+    )
+    features_df["author_avg_headline_len_30d"] = (
+        features_df["author_avg_headline_len_30d"].fillna(global_avg_len).astype("float64")
+    )
+    features_df["author_top_category_90d"] = (
+        features_df["author_id"].map(top_cat_90d).fillna("UNKNOWN").astype(str)
+    )
+    features_df["event_timestamp"] = end_ts
+    features_df["feature_version"] = feature_version
+    features_df["created_at"] = pd.Timestamp.now(tz="UTC")
+
+    with engine.begin() as conn:
+        conn.execute(text(_DDL_FEATURE_TABLE))
+        conn.execute(
+            text(
+                "DELETE FROM author_features WHERE event_timestamp = :ts AND feature_version = :ver"
+            ),
+            {"ts": end_ts.to_pydatetime(), "ver": feature_version},
+        )
+        features_df.to_sql(
+            "author_features",
+            conn,
+            if_exists="append",
+            index=False,
+            method="multi",
+            chunksize=1000,
+        )
+        full_df = pd.read_sql(
+            text("SELECT * FROM author_features ORDER BY event_timestamp, author_id"),
+            conn,
+        )
+
+    full_df["event_timestamp"] = pd.to_datetime(full_df["event_timestamp"], utc=True)
+    full_df["created_at"] = pd.to_datetime(full_df["created_at"], utc=True)
+
+    os.makedirs(os.path.dirname(parquet_path), exist_ok=True)
+    full_df.to_parquet(parquet_path, engine="pyarrow", index=False, compression="snappy")
+
+    result = {
+        "event_timestamp": str(end_ts),
+        "feature_version": feature_version,
+        "batch_authors": int(len(features_df)),
+        "total_feature_rows": int(len(full_df)),
+        "parquet_path": parquet_path,
+    }
+    logger.info("build_feature_table done: %s", result)
+    return result
+
+
+===== FILE: src/news_classifier/modeling.py =====
+
+"""Модуль підготовки вибірки без витоку даних, інтеграції з Feast, бейзлайну та ML-пайплайну.
+
+Забезпечує гібридне завантаження даних (із PostgreSQL або сирого JSONL-файлу),
+приєднання віконних ознак авторів через point-in-time join у Feast, суворе
+часове розбиття (Train / Validation / Test), навчання евристичного бейзлайну
+на правилах та багатокласової моделі логістичної регресії.
+"""
+
+from __future__ import annotations
+
+import logging
+import os
+import subprocess
+import sys
+from datetime import date, timedelta
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+from feast import FeatureStore
+from sklearn.compose import ColumnTransformer
+from sklearn.feature_extraction.text import TfidfVectorizer
+from sklearn.linear_model import LogisticRegression
+from sklearn.metrics import accuracy_score, f1_score
+from sklearn.pipeline import Pipeline
+from sklearn.preprocessing import OneHotEncoder, StandardScaler
+from sqlalchemy import create_engine, text
+
+logger = logging.getLogger(__name__)
+
+TEXT_COL = "full_text"
+NUMERIC_COLS = [
+    "headline_len_chars",
+    "headline_word_count",
+    "desc_word_count",
+    "uppercase_ratio",
+    "has_author",
+    "day_of_week",
+    "is_weekend",
+    "author_articles_30d",
+    "author_avg_headline_len_30d",
+]
+CATEGORICAL_COLS = ["author_top_category_90d"]
+
+KEYWORD_RULES: dict[str, tuple[str, ...]] = {
+    "POLITICS": (
+        "senate",
+        "congress",
+        "election",
+        "trump",
+        "obama",
+        "gop",
+        "democrat",
+        "president",
+    ),
+    "WELLNESS": ("sleep", "meditation", "stress", "healthy", "workout", "fitness", "wellness"),
+    "ENTERTAINMENT": ("movie", "album", "actor", "actress", "trailer", "celebrity", "hollywood"),
+    "FOOD & DRINK": ("recipe", "recipes", "restaurant", "chef", "cocktail", "cooking", "dessert"),
+    "SPORTS": ("nfl", "nba", "mlb", "olympics", "soccer", "football", "basketball", "coach"),
+    "BUSINESS": ("wall street", "stock", "economy", "startup", "ceo", "market", "investor"),
+    "TECH": ("apple", "google", "iphone", "android", "software", "cyber", "facebook", "twitter"),
+    "TRAVEL": ("hotel", "airline", "airport", "vacation", "tourism", "flight", "travelers"),
+    "PARENTING": ("toddler", "breastfeeding", "parenting", "newborn", "kids", "childcare"),
+    "STYLE & BEAUTY": ("fashion", "makeup", "runway", "designer", "hairstyle", "skincare"),
+    "CRIME": ("murder", "police", "arrested", "shooting", "prison", "suspect", "robbery"),
+    "SCIENCE": ("nasa", "space", "planet", "galaxy", "species", "scientist", "climate"),
+    "WEDDINGS": ("wedding", "bride", "groom", "bridal", "engagement", "marriage"),
+    "DIVORCE": ("divorce", "ex-husband", "ex-wife", "alimony", "custody"),
+    "RELIGION": ("church", "pope", "catholic", "muslim", "christian", "prayer", "faith"),
+    "MONEY": ("credit card", "retirement", "mortgage", "savings", "debt", "tax"),
+}
+
+
+class KeywordRuleBaseline:
+    """Евристичний класифікатор на основі ключових слів із фолбеком на найчастіший клас.
+
+    Під час навчання запам'ятовує найпоширенішу рубрику в навчальній вибірці.
+    Під час прогнозування перевіряє наявність слів-маркерів у тексті статті:
+    якщо збіг знайдено — повертає відповідну категорію, інакше — найчастіший клас.
+    """
+
+    def __init__(self, rules: dict[str, tuple[str, ...]] | None = None) -> None:
+        """Ініціалізує словник правил та значення класу за замовчуванням."""
+        self.rules = rules or KEYWORD_RULES
+        self.majority_class_: str = "POLITICS"
+
+    def fit(self, X: pd.DataFrame, y: pd.Series) -> KeywordRuleBaseline:
+        """Визначає найчастіший клас виключно за мітками навчальної вибірки (Train)."""
+        self.majority_class_ = str(y.value_counts().index[0])
+        return self
+
+    def predict(self, X: pd.DataFrame) -> np.ndarray:
+        """Прогнозує категорію для кожного тексту за першим знайденим ключовим словом."""
+        texts = X[TEXT_COL].fillna("").str.lower().tolist()
+        preds: list[str] = []
+        for text_val in texts:
+            matched = self.majority_class_
+            for category, keywords in self.rules.items():
+                if any(kw in text_val for kw in keywords):
+                    matched = category
+                    break
+            preds.append(matched)
+        return np.array(preds, dtype=object)
+
+
+def _resolve_host_db_url(project_root: Path) -> str | None:
+    """Формує рядок підключення до PostgreSQL для запуску скрипта з хост-машини.
+
+    Зчитує змінну середовища NEWS_DB_URL або параметри з файлу .env, замінюючи
+    внутрішнє ім'я Docker-сервісу '@postgres:' на '@localhost:'. Якщо конфігурація
+    відсутня — повертає None для переходу в автономний режим без БД.
+    """
+    env_url = os.environ.get("NEWS_DB_URL")
+    if env_url:
+        return env_url.replace("@postgres:", "@localhost:")
+
+    dotenv_path = project_root / ".env"
+    if not dotenv_path.exists():
+        return None
+
+    env_vars: dict[str, str] = {}
+    for line in dotenv_path.read_text(encoding="utf-8").splitlines():
+        stripped = line.strip()
+        if not stripped or stripped.startswith("#") or "=" not in stripped:
+            continue
+        key, val = stripped.split("=", 1)
+        env_vars[key.strip()] = val.strip().strip('"').strip("'")
+
+    if "NEWS_DB_URL" in env_vars:
+        return env_vars["NEWS_DB_URL"].replace("@postgres:", "@localhost:")
+
+    user = env_vars.get("POSTGRES_USER")
+    password = env_vars.get("POSTGRES_PASSWORD")
+    db_name = env_vars.get("POSTGRES_DB")
+    if user and password and db_name:
+        return f"postgresql+psycopg2://{user}:{password}@localhost:5432/{db_name}"
+    return None
+
+
+def _try_load_from_postgres(db_url: str | None) -> pd.DataFrame | None:
+    """Намагається завантажити очищені статті за 2012–2016 роки з таблиці cleaned_news.
+
+    Перевіряє доступність PostgreSQL (із таймаутом 3 с) та повноту часового діапазону.
+    Якщо БД вимкнена або містить лише частковий зріз (наприклад, 2 тестові місяці),
+    повертає None, щоб пайплайн зчитав повний сирий файл.
+    """
+    if not db_url:
+        return None
+
+    try:
+        engine = create_engine(db_url, future=True, connect_args={"connect_timeout": 3})
+        with engine.connect() as conn:
+            stats = (
+                conn.execute(
+                    text(
+                        "SELECT MIN(article_date) AS min_d, "
+                        "MAX(article_date) AS max_d, COUNT(*) AS cnt FROM cleaned_news"
+                    )
+                )
+                .mappings()
+                .first()
+            )
+
+            if not stats or not stats["cnt"] or stats["min_d"] is None or stats["max_d"] is None:
+                return None
+
+            min_d = pd.to_datetime(stats["min_d"]).date()
+            max_d = pd.to_datetime(stats["max_d"]).date()
+            if min_d > date(2012, 1, 31) or max_d < date(2016, 12, 1):
+                print(
+                    f"   [DB] У cleaned_news завантажено лише зріз {min_d}..{max_d} "
+                    "(неповний період 2012-2016), перемикаємось на raw_path."
+                )
+                return None
+
+            df = pd.read_sql(
+                text(
+                    """
+                    SELECT article_date, headline, short_description, category, author_id
+                    FROM cleaned_news
+                    WHERE article_date >= '2012-01-01'
+                      AND article_date < '2017-01-01'
+                    """
+                ),
+                conn,
+            )
+            df["article_date"] = pd.to_datetime(df["article_date"]).dt.date
+            print(f"   [DB] Завантажено {len(df)} очищених записів із PostgreSQL (cleaned_news).")
+            return df
+    except Exception as exc:
+        logger.debug("PostgreSQL unavailable or cleaned_news missing: %s", exc)
+        return None
+
+
+def load_cleaned_news(raw_path: Path, db_url: str | None = None) -> pd.DataFrame:
+    """Завантажує очищений набір новин із PostgreSQL або напряму з сирого JSONL-файлу.
+
+    При читанні з raw_path виконує ті самі правила очищення, що й ETL-задача
+    transform_batch: відкидає поле link (захист від витоку міток через URL),
+    відфільтровує порожні заголовки/дати та нормалізує першого автора у author_id.
+    """
+    project_root = raw_path.resolve().parent.parent.parent
+    effective_db_url = db_url or _resolve_host_db_url(project_root)
+
+    from_db = _try_load_from_postgres(effective_db_url)
+    if from_db is not None:
+        return from_db
+
+    df = pd.read_json(raw_path, lines=True)
+    df = df.drop(columns=["link"], errors="ignore")
+
+    df["date"] = pd.to_datetime(df["date"], errors="coerce")
+    df = df.dropna(subset=["date"]).copy()
+    df["article_date"] = df["date"].dt.date
+
+    for col in ("headline", "short_description", "category", "authors"):
+        df[col] = df[col].fillna("").astype(str).str.strip()
+
+    df["category"] = df["category"].str.upper()
+    df = df[(df["headline"] != "") & (df["category"] != "")].copy()
+
+    def _first_author(raw: str) -> str:
+        if not raw:
+            return "__unknown__"
+        first = raw.split(",")[0].strip().lower()
+        return first if first else "__unknown__"
+
+    df["author_id"] = df["authors"].map(_first_author)
+    print(f"   [RAW] Завантажено та очищено {len(df)} записів із {raw_path.name}.")
+    return df[["article_date", "headline", "short_description", "category", "author_id"]]
+
+
+def _has_full_snapshot_coverage(snaps_df: pd.DataFrame) -> bool:
+    """Перевіряє, чи покривають часові зрізи всі 60 місяців від 2012-02-01 до 2017-01-01."""
+    if snaps_df.empty or "event_timestamp" not in snaps_df.columns:
+        return False
+    ts = pd.to_datetime(snaps_df["event_timestamp"], utc=True)
+    min_d = ts.min().date()
+    max_d = ts.max().date()
+    unique_months = ts.dt.to_period("M").nunique()
+    return min_d <= date(2012, 2, 1) and max_d >= date(2017, 1, 1) and unique_months >= 60
+
+
+def _try_export_snapshots_from_postgres(db_url: str | None, parquet_path: Path) -> bool:
+    """Експортує повну таблицю author_features із PostgreSQL у Parquet, якщо вона заповнена."""
+    if not db_url:
+        return False
+    try:
+        engine = create_engine(db_url, future=True, connect_args={"connect_timeout": 3})
+        with engine.connect() as conn:
+            full_df = pd.read_sql(
+                text("SELECT * FROM author_features ORDER BY event_timestamp, author_id"),
+                conn,
+            )
+        if not _has_full_snapshot_coverage(full_df):
+            return False
+
+        full_df["event_timestamp"] = pd.to_datetime(full_df["event_timestamp"], utc=True)
+        full_df["created_at"] = pd.to_datetime(full_df["created_at"], utc=True)
+        parquet_path.parent.mkdir(parents=True, exist_ok=True)
+        full_df.to_parquet(parquet_path, engine="pyarrow", index=False, compression="snappy")
+        print("   [Feast] Експортовано повні зрізи фіч із PostgreSQL (author_features).")
+        return True
+    except Exception as exc:
+        logger.debug("Could not export author_features from PostgreSQL: %s", exc)
+        return False
+
+
+def _build_monthly_snapshots(df: pd.DataFrame, end_limit: date) -> pd.DataFrame:
+    """Резервно генерує щомісячні віконні агрегати авторів у пам'яті без зазирання в майбутнє.
+
+    Використовується лише тоді, коли Airflow проганявся на обмеженій кількості місяців.
+    Для кожної межі місяця cursor обчислює статистику за попередні 30 та 90 днів
+    (суворо article_date < cursor) і формує зріз у форматі Feast FeatureView.
+    """
+    min_d: date = df["article_date"].min()
+    cursor = date(min_d.year, min_d.month, 1)
+    snapshots: list[pd.DataFrame] = []
+
+    work = df.copy()
+    work["headline_len"] = work["headline"].str.len()
+
+    while cursor <= end_limit:
+        start_90d = cursor - timedelta(days=90)
+        start_30d = cursor - timedelta(days=30)
+        win_90 = work[(work["article_date"] >= start_90d) & (work["article_date"] < cursor)]
+
+        if not win_90.empty:
+            global_avg = float(win_90["headline_len"].mean())
+            authors = sorted(win_90["author_id"].unique().tolist())
+
+            win_30 = win_90[win_90["article_date"] >= start_30d]
+            stats_30 = win_30.groupby("author_id", as_index=True).agg(
+                author_articles_30d=("headline", "count"),
+                author_avg_headline_len_30d=("headline_len", "mean"),
+            )
+
+            cat_counts = (
+                win_90.groupby(["author_id", "category"], as_index=False)
+                .size()
+                .sort_values(["author_id", "size", "category"], ascending=[True, False, True])
+            )
+            top_cat = cat_counts.drop_duplicates(subset=["author_id"]).set_index("author_id")[
+                "category"
+            ]
+
+            snap = pd.DataFrame({"author_id": authors}).merge(stats_30, on="author_id", how="left")
+            snap["author_articles_30d"] = snap["author_articles_30d"].fillna(0).astype("int64")
+            snap["author_avg_headline_len_30d"] = (
+                snap["author_avg_headline_len_30d"].fillna(global_avg).astype("float64")
+            )
+            snap["author_top_category_90d"] = (
+                snap["author_id"].map(top_cat).fillna("UNKNOWN").astype(str)
+            )
+            snap["event_timestamp"] = pd.Timestamp(cursor, tz="UTC")
+            snap["feature_version"] = "v1"
+            snap["created_at"] = pd.Timestamp.now(tz="UTC")
+            snapshots.append(snap)
+
+        cursor = (
+            date(cursor.year + 1, 1, 1)
+            if cursor.month == 12
+            else date(cursor.year, cursor.month + 1, 1)
+        )
+
+    return pd.concat(snapshots, ignore_index=True)
+
+
+def attach_feast_features(
+    df: pd.DataFrame,
+    feature_repo_dir: Path,
+    parquet_path: Path,
+    db_url: str | None = None,
+) -> pd.DataFrame:
+    """Збагачує статті ознаками запиту (request-time) та історичними фічами авторів із Feast.
+
+    1. Перевіряє наявність повних зрізів у Parquet або PostgreSQL (за потреби добудовує).
+    2. Ініціалізує реєстр Feast (feast apply), якщо registry.db ще не створено.
+    3. Виконує point-in-time join (get_historical_features) за ключем author_id та датою статті.
+    4. Розраховує текстові та календарні ознаки, доступні під час HTTP-запиту.
+    """
+    project_root = feature_repo_dir.resolve().parent
+    effective_db_url = db_url or _resolve_host_db_url(project_root)
+
+    has_parquet = False
+    if parquet_path.exists():
+        existing = pd.read_parquet(parquet_path)
+        if _has_full_snapshot_coverage(existing):
+            has_parquet = True
+            print("   [Feast] Використано готові повні зрізи з author_features.parquet.")
+
+    if not has_parquet:
+        has_parquet = _try_export_snapshots_from_postgres(effective_db_url, parquet_path)
+
+    if not has_parquet:
+        print(
+            "   [Feast] В Airflow/Parquet знайдено неповні зрізи; "
+            "добудовуємо щомісячні зрізи за 2012-2016..."
+        )
+        parquet_path.parent.mkdir(parents=True, exist_ok=True)
+        snaps = _build_monthly_snapshots(df, end_limit=date(2017, 1, 1))
+        snaps.to_parquet(parquet_path, engine="pyarrow", index=False, compression="snappy")
+
+    registry_path = parquet_path.parent / "registry.db"
+    if not registry_path.exists():
+        subprocess.run(
+            [sys.executable, "-m", "feast", "-c", str(feature_repo_dir), "apply"],
+            check=True,
+        )
+
+    work = df.reset_index(drop=True).copy()
+    work["row_id"] = np.arange(len(work))
+    work["event_timestamp"] = pd.to_datetime(work["article_date"], utc=True)
+
+    store = FeatureStore(repo_path=str(feature_repo_dir))
+    entity_df = work[["row_id", "author_id", "event_timestamp"]]
+
+    joined = store.get_historical_features(
+        entity_df=entity_df,
+        features=[
+            "author_stats:author_articles_30d",
+            "author_stats:author_avg_headline_len_30d",
+            "author_stats:author_top_category_90d",
+            "author_stats:feature_version",
+        ],
+    ).to_df()
+
+    merged = work.merge(
+        joined.drop(columns=["author_id", "event_timestamp"]),
+        on="row_id",
+        how="left",
+    )
+
+    merged[TEXT_COL] = (merged["headline"] + " " + merged["short_description"]).str.strip()
+    merged["headline_len_chars"] = merged["headline"].str.len().astype("float64")
+    merged["headline_word_count"] = merged["headline"].str.split().str.len().astype("float64")
+    merged["desc_word_count"] = merged["short_description"].str.split().str.len().astype("float64")
+    upper_cnt = merged["headline"].str.count(r"[A-Z]")
+    merged["uppercase_ratio"] = (upper_cnt / merged["headline_len_chars"].clip(lower=1)).astype(
+        "float64"
+    )
+    merged["has_author"] = (merged["author_id"] != "__unknown__").astype("float64")
+    dt_series = pd.to_datetime(merged["article_date"])
+    merged["day_of_week"] = dt_series.dt.dayofweek.astype("float64")
+    merged["is_weekend"] = (merged["day_of_week"] >= 5).astype("float64")
+
+    return merged
+
+
+def split_by_time(
+    df: pd.DataFrame,
+) -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]:
+    """Розбиває вибірку суворо хронологічно без перемішування (розділ 5.4 design.md).
+
+    - Train: 2012-01-01 .. 2014-12-31
+    - Validation: 2015-01-01 .. 2015-12-31
+    - Test (Hold-out): 2016-01-01 .. 2016-12-31
+    Перевіряє через assert відсутність перетину дат між вибірками.
+    """
+    train = df[(df["article_date"] >= date(2012, 1, 1)) & (df["article_date"] < date(2015, 1, 1))]
+    val = df[(df["article_date"] >= date(2015, 1, 1)) & (df["article_date"] < date(2016, 1, 1))]
+    test = df[(df["article_date"] >= date(2016, 1, 1)) & (df["article_date"] < date(2017, 1, 1))]
+
+    if train.empty or val.empty or test.empty:
+        raise ValueError("Один із часових зрізів (Train/Val/Test) порожній.")
+
+    assert train["article_date"].max() < val["article_date"].min()
+    assert val["article_date"].max() < test["article_date"].min()
+    return train.copy(), val.copy(), test.copy()
+
+
+def impute_author_fallbacks(
+    train_df: pd.DataFrame,
+    val_df: pd.DataFrame,
+    test_df: pd.DataFrame,
+) -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]:
+    """Заповнює пропуски для нових авторів (холодний старт) статистикою виключно з Train.
+
+    Після point-in-time join у Feast автори без попередньої історії або з вичерпаним
+    TTL (90 днів) мають значення NaN. Середня довжина заголовка обчислюється лише на
+    Train, щоб уникнути витоку статистики з Validation та Test.
+    """
+    train_mean_len = float(train_df["author_avg_headline_len_30d"].dropna().mean())
+    if np.isnan(train_mean_len):
+        train_mean_len = float(train_df["headline_len_chars"].mean())
+
+    result: list[pd.DataFrame] = []
+    for part in (train_df, val_df, test_df):
+        copy_df = part.copy()
+        copy_df["author_articles_30d"] = copy_df["author_articles_30d"].fillna(0).astype("float64")
+        copy_df["author_avg_headline_len_30d"] = (
+            copy_df["author_avg_headline_len_30d"].fillna(train_mean_len).astype("float64")
+        )
+        copy_df["author_top_category_90d"] = (
+            copy_df["author_top_category_90d"].fillna("UNKNOWN").astype(str)
+        )
+        result.append(copy_df)
+
+    return result[0], result[1], result[2]
+
+
+def build_ml_pipeline(max_features: int = 25000, c_reg: float = 2.0) -> Pipeline:
+    """Створює єдиний scikit-learn Pipeline для навчання та інференсу (розділ 5.3 design.md).
+
+    Поєднує три гілки перетворень у ColumnTransformer:
+    - TfidfVectorizer (1–2 грами, sublinear_tf) для об'єднаного тексту заголовка й опису;
+    - StandardScaler для 9 числових текстових, часових та авторських ознак;
+    - OneHotEncoder для улюбленої рубрики автора за 90 днів;
+    після чого навчає багатокласову LogisticRegression із балансуванням ваг класів.
+    """
+    preprocessor = ColumnTransformer(
+        transformers=[
+            (
+                "text",
+                TfidfVectorizer(
+                    ngram_range=(1, 2),
+                    max_features=max_features,
+                    sublinear_tf=True,
+                ),
+                TEXT_COL,
+            ),
+            ("num", StandardScaler(), NUMERIC_COLS),
+            ("cat", OneHotEncoder(handle_unknown="ignore"), CATEGORICAL_COLS),
+        ]
+    )
+    clf = LogisticRegression(
+        C=c_reg,
+        max_iter=1000,
+        class_weight="balanced",
+        random_state=42,
+    )
+    return Pipeline(steps=[("features", preprocessor), ("clf", clf)])
+
+
+def evaluate_predictions(y_true: pd.Series, y_pred: np.ndarray) -> dict[str, float]:
+    """Обчислює основну (Macro-F1) та допоміжні (Weighted-F1, Accuracy) метрики якості."""
+    return {
+        "macro_f1": round(float(f1_score(y_true, y_pred, average="macro", zero_division=0)), 4),
+        "weighted_f1": round(
+            float(f1_score(y_true, y_pred, average="weighted", zero_division=0)), 4
+        ),
+        "accuracy": round(float(accuracy_score(y_true, y_pred)), 4),
+    }
