@@ -155,3 +155,16 @@ uv run python scripts/demo_feast_pit.py
 | author_id | event_timestamp | author_articles_30d | author_avg_headline_len_30d | author_top_category_90d | feature_version |
 | --- | --- | ---: | ---: | --- | --- |
 | `aaron anson` | `2012-02-15 12:00:00+00:00` | 1 | 21.0 | `WELLNESS` | `v1` |
+
+
+**Аналіз результатів:** навчена ML-модель (`TF-IDF + Feast + LogisticRegression`) випереджає евристичний бейзлайн на правилах більш ніж у 4 рази за цільовою метрикою `Macro-F1` на обох позачасових зрізах (`0.3971` проти `0.0819` на Validation та `0.3493` проти `0.0853` на Test). Помітний розрив між якістю на `Train` (`0.8653`) та `Validation`/`Test` (`0.3971`/`0.3493`) зумовлений поєднанням перенавчання високорозмірної лінійної моделі (25 000 TF-IDF ознак при `C=2.0`) та природного часового зсуву розподілу рубрик (Label/Concept Drift) у HuffPost між лайфстайл-періодом 2012–2014 років і політичним циклом 2015–2016 років.
+
+=== Таблиця результатів ===
+| Модель | Вибірка | Macro-F1 (основна) | Weighted-F1 | Accuracy |
+| --- | --- | ---: | ---: | ---: |
+| Rule-based Baseline (Keywords) | Train (2012-2014) | 0.1392 | 0.2738 | 0.3200 |
+| ML Baseline (TF-IDF + Feast + LogReg) | Train (2012-2014) | **0.8653** | 0.8645 | 0.8631 |
+| Rule-based Baseline (Keywords) | Validation (2015) | 0.0819 | 0.1813 | 0.1432 |
+| ML Baseline (TF-IDF + Feast + LogReg) | Validation (2015) | **0.3971** | 0.6020 | 0.5791 |
+| Rule-based Baseline (Keywords) | Test (2016) | 0.0853 | 0.2846 | 0.2570 |
+| ML Baseline (TF-IDF + Feast + LogReg) | Test (2016) | **0.3493** | 0.5735 | 0.5533 |
