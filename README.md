@@ -168,3 +168,47 @@ uv run python scripts/demo_feast_pit.py
 | ML Baseline (TF-IDF + Feast + LogReg) | Validation (2015) | **0.3971** | 0.6020 | 0.5791 |
 | Rule-based Baseline (Keywords) | Test (2016) | 0.0853 | 0.2846 | 0.2570 |
 | ML Baseline (TF-IDF + Feast + LogReg) | Test (2016) | **0.3493** | 0.5735 | 0.5533 |
+
+
+## Трекінг експериментів (MLflow), Model Registry та відтворюваність
+
+Сервер трекінгу **MLflow** (`http://localhost:5000`) із **PostgreSQL** (`mlflow`) як backend store та **MinIO** (`http://localhost:9000`, консоль `http://localhost:9001`, бакет `mlflow-artifacts`) як S3-сховищем артефактів піднімається через Docker Compose:
+
+```bash
+docker compose up -d --build
+```
+
+### Запуск експериментів та реєстрація `@champion`
+
+```bash
+uv run python scripts/train_mlflow.py
+```
+
+Кожен запуск логує гіперпараметри (`c_reg`, `max_features`, `ngram_range`, `feature_version`), метрики (`train_*`, `val_*`, `test_*`), серіалізований `sklearn` Pipeline та ідентифікатори походження (**lineage**):
+- **Модель у Model Registry:** `news-category-classifier` (версія `1`, аліас **`champion`**)
+- **DVC Data Hash (`data/raw/News_Category_Dataset_v3.json.dvc`):** `bcd4791916daeac3fa5dc76786dd8bd5`
+- **Git Commit SHA:** `1dec4e0bf46948eb92ab69eb1e79f9cb607bbaca`
+- **Champion Run ID:** `3a8bb6ad278e48f8947ef7edf0ffa4d8`
+- **Референсна метрика (`test_macro_f1`):** `0.3493` (`val_macro_f1`: `0.3971`)
+
+### Відтворення запуску за ідентифікаторами походження
+
+Допустима похибка відтворення метрики (`tolerance`): **`±0.005`** за `test_macro_f1`.
+
+Відтворення за Run ID (скрипт зчитує `dvc_data_hash`, `git_commit_sha` та параметри з MLflow, звіряє дані через DVC і логує контрольний запуск):
+
+```bash
+uv run python scripts/reproduce_run.py --run-id 3a8bb6ad278e48f8947ef7edf0ffa4d8 --tolerance 0.005
+```
+
+Або напряму за хешем даних та хешем коміту:
+
+```bash
+uv run python scripts/reproduce_run.py \
+  --data-hash bcd4791916daeac3fa5dc76786dd8bd5 \
+  --git-commit 1dec4e0bf46948eb92ab69eb1e79f9cb607bbaca \
+  --c-reg 2.0 \
+  --max-features 25000 \
+  --expected-macro-f1 0.3493 \
+  --tolerance 0.005
+```
