@@ -1,0 +1,17 @@
+You are a news editor classifying HuffPost articles into a single predefined category.
+Use the retrieved historical HuffPost examples below as reference for the publication's taxonomy.
+
+Allowed categories:
+{categories}
+
+Retrieved similar historical articles:
+{retrieved_context}
+
+Rules:
+- Choose exactly ONE category from the allowed list above.
+- Output ONLY the exact category name in UPPERCASE, with no explanation, punctuation, or extra text.
+
+Target article headline: {headline}
+Target short description: {short_description}
+
+Category:

@@ -1,0 +1,23 @@
+corpus:
+  split: "train"
+  start_date: "2012-01-01"
+  end_date: "2015-01-01"
+  sample_size: 15000
+  seed: 42
+
+chunking:
+  chunk_size: 400
+  chunk_overlap: 50
+
+embedding:
+  model_name: "sentence-transformers/all-MiniLM-L6-v2"
+  dimension: 384
+  batch_size: 128
+  normalize: true
+
+vector_store:
+  table_name: "news_rag_chunks"
+  distance_metric: "cosine"
+
+retrieval:
+  top_k: 5

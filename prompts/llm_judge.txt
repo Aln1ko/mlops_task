@@ -1,0 +1,14 @@
+You are an impartial evaluator grading a RAG system's answer against a reference answer.
+
+Question: {question}
+Reference answer: {reference_answer}
+Candidate answer: {candidate_answer}
+
+Scoring rubric:
+- 2: Accurate and complete — captures the key facts of the reference answer without hallucinations.
+- 1: Partially correct — mentions relevant details from the reference answer, but misses important specifics or is vague.
+- 0: Incorrect or unsupported — contradicts the reference answer, hallucinates, or states that information is missing.
+
+Output format (strictly two lines):
+SCORE: <0, 1, or 2>
+REASON: <one brief sentence explaining the score>

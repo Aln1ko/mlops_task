@@ -1,4 +1,4 @@
-.PHONY: setup lint format
+.PHONY: setup lint format ingest
 
 setup:
 	uv sync --locked
@@ -11,3 +11,6 @@ lint:
 format:
 	uv run ruff check --fix .
 	uv run ruff format .
+
+ingest:
+	uv run python scripts/ingest_rag.py

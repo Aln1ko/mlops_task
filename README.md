@@ -40,6 +40,19 @@ make lint
 | MLflow Server (PostgreSQL backend + MinIO artifacts) у Docker Compose, трекінг із lineage (DVC hash + Git SHA) та реєстрація `@champion` | Виконано | [`docker-compose.yml`](docker-compose.yml), [`docker/mlflow/Dockerfile`](docker/mlflow/Dockerfile), [`src/news_classifier/tracking.py`](src/news_classifier/tracking.py), [`scripts/train_mlflow.py`](scripts/train_mlflow.py) |
 | Скрипт відтворення запуску за ідентифікаторами походження в межах допустимої похибки (`±0.005`) | Виконано | [`scripts/reproduce_run.py`](scripts/reproduce_run.py) |
 
+
+## Lab 3 — Maturity Scorecard
+
+| Вимога Lab 3 | Статус | Артефакт / Підтвердження |
+| --- | --- | --- |
+| Оновлений дизайн-документ (розділи 5.1–5.2, діаграма RAG у 6.1, виміряні ресурси та обґрунтування інференсу в 6.3 і 6.7, таблиця в 7.2) | Виконано | [`docs/design.md`](docs/design.md) |
+| Постановка LLM-задачі (класифікація та RAG Q&A) і документування публічного корпусу (`15 000` статей / `15 107` чанків) | Виконано | [`docs/design.md` (розділи 5.1–5.2)](docs/design.md), [`configs/rag.yaml`](configs/rag.yaml) |
+| Відстежуваний LLM baseline у MLflow із версіонованим файлом промпту, SHA-256 хешем і порівнянням за `Macro-F1` поруч із Lab 2 | Виконано | [`src/news_classifier/llm.py`](src/news_classifier/llm.py), [`scripts/run_llm_baseline.py`](scripts/run_llm_baseline.py), [`prompts/baseline_classify.txt`](prompts/baseline_classify.txt) |
+| Відтворюваний RAG-конвеєр (`sentence-transformers` + `pgvector`), єдиний конфіг `configs/rag.yaml`, команда `make ingest` (`15 000` документів) та другий версіонований промпт | Виконано | [`configs/rag.yaml`](configs/rag.yaml), [`src/news_classifier/rag.py`](src/news_classifier/rag.py), [`scripts/ingest_rag.py`](scripts/ingest_rag.py), [`scripts/query_rag.py`](scripts/query_rag.py), [`prompts/rag_classify.txt`](prompts/rag_classify.txt), [`Makefile`](Makefile) |
+| Оцінювальний набір із 25 перефразованих запитань, метрики пошуку (`Hit Rate@k`, `MRR@k`), `LLM-as-a-judge` із версіонованим промптом і таблиця варіювання `top_k` | Виконано | [`data/eval/rag_eval_set.json`](data/eval/rag_eval_set.json), [`scripts/generate_eval_set.py`](scripts/generate_eval_set.py), [`scripts/eval_rag.py`](scripts/eval_rag.py), [`prompts/rag_qa.txt`](prompts/rag_qa.txt), [`prompts/llm_judge.txt`](prompts/llm_judge.txt) |
+| Вимірювання токенів (in/out), вартості (`$0.00` локально), затримок `p50`/`p95` (із холодним викликом) та обґрунтування вибору інференсу | Виконано | [`docs/design.md` (розділи 6.3, 6.7, 7.3)](docs/design.md), [`scripts/eval_rag.py`](scripts/eval_rag.py) |
+
+
 ## Версіонування даних (DVC) та локальна інфраструктура
 
 ### Типи remote-сховищ
@@ -259,3 +272,103 @@ uv run python scripts/reproduce_run.py \
 ```bash
 uv run python scripts/reproduce_run.py --run-id <CHAMPION_RUN_ID> --tolerance 0.005
 ```
+
+## LLM Baseline та трекінг промптів (Lab 3)
+
+Для прямого порівняння з класичними моделями Lab 2 реалізовано zero-shot класифікатор новин через уніфікований OpenAI-сумісний клієнт ([`src/news_classifier/llm.py`](src/news_classifier/llm.py)). Параметри підключення (`LLM_BASE_URL`, `LLM_MODEL`, `LLM_API_KEY`, `LLM_REASONING_EFFORT`) задаються через змінні середовища у `.env`, що дозволяє запускати експерименти локально через Ollama без витрат на API та за потреби перемикатися на зовнішній провайдер без зміни коду.
+
+Шаблон промпту зберігається як окремий версіонований файл [`prompts/baseline_classify.txt`](prompts/baseline_classify.txt): під час кожного запуску обчислюється його SHA-256 хеш, а сам файл логується як артефакт у той самий експеримент MLflow (`news-category-classification`), що й моделі Lab 2.
+
+### Запуск LLM-бейзлайну
+
+Переконайтеся, що запущені локальний стек (`docker compose up -d`) та Ollama із завантаженою моделлю (`ollama pull gemma4:12b`):
+
+```bash
+uv run python scripts/run_llm_baseline.py --sample-size 150
+```
+
+### Порівняння метрик (Lab 2 vs. LLM Baseline)
+
+Оцінювання LLM проведено на детермінованій стратифікованій підвибірці зі зрізу `Test (2016)` (`150` статей, `30` унікальних рубрик, `seed=42`); список допустимих категорій сформовано виключно з `Train (2012–2014)` без витоку даних.
+
+| Модель | Вибірка | Macro-F1 (основна) | Weighted-F1 | Accuracy | Invalid Labels |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Rule-based Baseline (Lab 2) | Test (2016, 32 098) | 0.0853 | 0.2846 | 0.2570 | — |
+| ML Baseline: TF-IDF + Feast + LogReg (Lab 2 `@champion`) | Test (2016, 32 098) | **0.3493** | **0.5735** | 0.5533 | — |
+| LLM Zero-shot: `gemma4:12b` (Lab 3) | Test (2016, 150 strat.) | 0.3028 | 0.5601 | **0.5733** | 0.00% |
+
+### Референсний запуск, токени та затримки
+
+- **MLflow Run ID:** `a7d7102a25854b63bb4fd40f42a44df8` (`llm-baseline-gemma4-12b-26287921`)
+- **Модель та параметри:** `gemma4:12b` (локальна Ollama, NVIDIA RTX 5060 Ti 16GB), `temperature=0.0`, `max_tokens=16`, `reasoning_effort=none`
+- **Промпт:** `prompts/baseline_classify.txt` (`SHA-256: 26287921a77505fd1fd4f16615482ada1e9a0e8d12e86f0f4192df98309e5a93`)
+- **Токени (in / out):** `36 917` / `535` за 150 запитів (у середньому `246.1` in / `3.6` out на запит)
+- **Затримка (150 викликів, із холодним першим префіксом):** `cold = 199.31 мс`, `p50 = 186.24 мс`, `p95 = 204.98 мс` (сумарний час обчислень `28.418 с`)
+- **Пряма вартість інференсу:** `$0.00` (локальна GPU)
+
+## Відтворюваний RAG-конвеєр (`pgvector` + `sentence-transformers`)
+
+Для побудови векторного пошуку по історичних статтях HuffPost без витоку даних із тестової вибірки реалізовано двохетапний RAG-конвеєр ([`src/news_classifier/rag.py`](src/news_classifier/rag.py)) поверх розширення **`pgvector`** у PostgreSQL.
+
+Усі параметри індексації та пошуку винесено в єдиний конфігураційний файл [`configs/rag.yaml`](configs/rag.yaml) (`SHA-256: 338345fba738...`), з якого читають і скрипт завантаження, і шлях запиту:
+- **Корпус без витоку даних:** детермінована стратифікована вибірка з історичного зрізу `Train (2012–2014)` (`seed=42`);
+- **Чанкінг:** `chunk_size = 400` символів, `chunk_overlap = 50` символів;
+- **Модель ембедингів:** локальна `sentence-transformers/all-MiniLM-L6-v2` (розмірність `384`, обчислення на CPU, L2-нормалізація);
+- **Векторне сховище:** таблиця `news_rag_chunks` у базі `news_warehouse` з індексом `HNSW` (`vector_cosine_ops`);
+- **Пошук:** `top_k = 5` найближчих фрагментів за косинусною подібністю.
+
+### Індексація корпусу (`make ingest`)
+
+Переконайтеся, що контейнер PostgreSQL запущений (`docker compose up -d postgres`), та виконайте команду ідемпотентної індексації:
+
+```bash
+make ingest
+```
+
+Команда перезбирає таблицю `news_rag_chunks` і виводить фактичну кількість проіндексованих записів:
+
+| Показник | Значення |
+| --- | ---: |
+| Цільова таблиця в PostgreSQL (`news_warehouse`) | `news_rag_chunks` |
+| Проіндексовано документів (`Indexed documents`) | **15 000** |
+| Проіндексовано векторних чанків (`Indexed chunks`) | **15 107** |
+
+### Шлях запиту (Query Path) та другий версіонований промпт
+
+Під час запиту текст статті кодується моделлю `all-MiniLM-L6-v2`, у `pgvector` виконується пошук `top-k` найближчих історичних фрагментів, після чого знайдені приклади підставляються у другий окремий версіонований файл промпту [`prompts/rag_classify.txt`](prompts/rag_classify.txt) (`SHA-256: f478f10c7767...`) і передаються в `gemma4:12b`:
+
+```bash
+uv run python scripts/query_rag.py
+```
+
+На контрольному запиті (*«New Study Links Morning Meditation to Lower Cortisol Levels...»*) пошук повернув 5 релевантних історичних фрагментів про медитацію та стрес (косинусна подібність `0.6042`–`0.5149`), а LLM визначила категорію **`WELLNESS`** (`valid=True`, `614` вхідних і `3` вихідних токени).
+
+## Оцінка пошуку (Retrieval), якості відповідей та ресурсів (Lab 3)
+
+Для об'єктивної оцінки семантичного пошуку та генерації відповідей сформовано оцінювальний набір [`data/eval/rag_eval_set.json`](data/eval/rag_eval_set.json) із **25 перефразованих запитань** за 25 різними рубриками проіндексованого корпусу (`news_rag_chunks`, `seed=42`). Запитання згенеровано за допомогою `gemma4:12b` та перевірено вручну, щоб прибрати прямі заголовки, власні назви й унікальні фрази зі статей — це виключає тривіальний збіг за ключовими словами.
+
+### Метрики та конфігурація оцінювання
+
+- **Метрики пошуку (Retrieval):** `Hit Rate@k` та `MRR@k` (Mean Reciprocal Rank), обчислені за точним ідентифікатором релевантного документа (`relevant_doc_id`).
+- **Метрика відповідей (Answer Metric):** `LLM-as-a-judge` (`gemma4:12b`, шкала `0 / 1 / 2`, нормована до `[0, 1]`) із версіонованим файлом промпту [`prompts/llm_judge.txt`](prompts/llm_judge.txt).
+- **Промпт генерації відповідей:** [`prompts/rag_qa.txt`](prompts/rag_qa.txt) (`temperature=0.0`, `max_tokens=128`).
+- **Запуск серії експериментів у MLflow:**
+
+```bash
+uv run python scripts/eval_rag.py
+```
+
+### Порівняння результатів при зміні параметра `top_k`
+
+У межах експерименту варіювалася кількість знайдених фрагментів `top_k ∈ {1, 3, 5, 10}` при фіксованих `chunk_size=400`, `chunk_overlap=50` та моделі ембедингів `sentence-transformers/all-MiniLM-L6-v2` (усі 4 запуски залоговані в MLflow експеримент `news-category-classification`):
+
+| `top_k` | Hit Rate@k | MRR@k | Answer Score (0..1) | Avg Tokens (in / out) | Latency p50 (мс) | Latency p95 (мс) |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | 0.2000 | 0.2000 | 0.2000 | 213.8 / 11.6 | 237.53 | 428.02 |
+| 3 | 0.5600 | 0.3533 | 0.3800 | 361.1 / 18.5 | 440.15 | 560.93 |
+| 5 | 0.6000 | 0.3613 | 0.3800 | 506.6 / 20.7 | 495.08 | 628.76 |
+| 10 | **0.6800** | **0.3720** | **0.4800** | 873.9 / 25.3 | 692.24 | 878.81 |
+
+**Висновки з експерименту:**
+- Збільшення `top_k` з `1` до `10` підвищує `Hit Rate@k` більш ніж утричі (з `0.2000` до `0.6800`), а `Answer Score` — з `0.2000` до `0.4800`, оскільки додаткові релевантні фрагменти дають моделі достатній фактичний контекст без вигадок.
+- Середня кількість вхідних токенів зростає пропорційно до `top_k` (від `213.8` до `873.9` токенів на запит), проте затримка локального інференсу на NVIDIA RTX 5060 Ti 16GB навіть для `top_k = 10` (`p50 = 692.24 мс`, `p95 = 878.81 мс`) впевнено вкладається у бюджет `≤ 3 000 мс` за нульових прямих витрат на API (`$0.00`).

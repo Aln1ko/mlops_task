@@ -1,0 +1,234 @@
+{
+  "generated_by_model": "gemma4:12b",
+  "corpus_table": "news_rag_chunks",
+  "rag_config_sha256": "338345fba738266e71ee0e0980739fe2cd6fe3ad0827cf0e10e87cd06968f578",
+  "seed": 42,
+  "num_questions": 25,
+  "questions": [
+    {
+      "question_id": "q_01",
+      "relevant_doc_id": "doc_11318",
+      "relevant_chunk_id": "doc_11318_c0",
+      "category": "SPORTS",
+      "source_headline": "Bo Ryan Cutting Down The Nets To Celebrate His First Final Four Trip Is What Sports Is All About (PHOTOS)",
+      "question": "What personal milestone did the coach reflect on during the team's victory in the tournament's semifinal round?",
+      "reference_answer": "The coach noted that the day of the victory would have been his father's 90th birthday."
+    },
+    {
+      "question_id": "q_02",
+      "relevant_doc_id": "doc_12642",
+      "relevant_chunk_id": "doc_12642_c0",
+      "category": "LATINO VOICES",
+      "source_headline": "World Cup Photo Diary: Beach Day in Barra",
+      "question": "Where did the author go to spend the morning as the major tournament approached its conclusion?",
+      "reference_answer": "The author traveled to a coastal town located about an hour away from the city. This destination is often compared to a famous beach in Florida."
+    },
+    {
+      "question_id": "q_03",
+      "relevant_doc_id": "doc_00700",
+      "relevant_chunk_id": "doc_00700_c0",
+      "category": "SCIENCE",
+      "source_headline": "Crayfish Claws Can Fake Out Attackers, Cherax Dispar Research Shows",
+      "question": "How do certain aquatic crustaceans use their appendages to deceive potential predators?",
+      "reference_answer": "These creatures can mimic a physical strike to trick attackers into thinking they have been hit. Researchers suggest this defensive behavior may be common across many different species."
+    },
+    {
+      "question_id": "q_04",
+      "relevant_doc_id": "doc_14600",
+      "relevant_chunk_id": "doc_14600_c0",
+      "category": "CRIME",
+      "source_headline": "Don't Turn Your Back on Disorder",
+      "question": "What is the potential consequence of ignoring minor public disturbances in the context of improving community-police relations?",
+      "reference_answer": "Ignoring disorderly offenses may widen the gap between law enforcement and the public. This could hinder efforts to rebuild and strengthen the relationship between the police and the community."
+    },
+    {
+      "question_id": "q_05",
+      "relevant_doc_id": "doc_04979",
+      "relevant_chunk_id": "doc_04979_c0",
+      "category": "COMEDY",
+      "source_headline": "Wheel Of Fortune FAIL: I Have The Wine By Johnny Cash (VIDEO)",
+      "question": "What happened during a popular game show when a contestant struggled to identify a well-known musical track?",
+      "reference_answer": "A contestant failed to correctly identify a famous song during a game of Wheel of Fortune. The mistake was notable because the track is considered a very recognizable hit."
+    },
+    {
+      "question_id": "q_06",
+      "relevant_doc_id": "doc_14634",
+      "relevant_chunk_id": "doc_14634_c0",
+      "category": "POLITICS",
+      "source_headline": "Critiques of the Presidential Management Fellows Program",
+      "question": "What did the feedback from government workers suggest regarding the administration of a high-level leadership initiative?",
+      "reference_answer": "The feedback from federal employees confirmed existing survey data regarding the shortcomings in how agencies oversee the leadership program. These responses highlighted various flaws in the management of the initiative."
+    },
+    {
+      "question_id": "q_07",
+      "relevant_doc_id": "doc_13870",
+      "relevant_chunk_id": "doc_13870_c0",
+      "category": "WORLDPOST",
+      "source_headline": "ISIS-ISIL-IS: Thy Name Is Rape and Murder",
+      "question": "What factors beyond religious schooling contribute to the growth of radicalization among young people?",
+      "reference_answer": "A lack of educational opportunities, including high numbers of children out of school and the practice of child marriage, contributes to the appeal of radical groups. Addressing these issues by providing proper schooling for refugees is seen as a vital long-term solution."
+    },
+    {
+      "question_id": "q_08",
+      "relevant_doc_id": "doc_08879",
+      "relevant_chunk_id": "doc_08879_c0",
+      "category": "DIVORCE",
+      "source_headline": "Divorce Confidential: 5 Signs It's Time to Break Up With Your Divorce Attorney",
+      "question": "Under what circumstances should a client consider seeking new legal representation regarding their marital dissolution?",
+      "reference_answer": "A client should consider a new lawyer if their current representative makes significant decisions without consulting them or obtaining their consent. This is important because these choices directly impact the client's personal life."
+    },
+    {
+      "question_id": "q_09",
+      "relevant_doc_id": "doc_14100",
+      "relevant_chunk_id": "doc_14100_c0",
+      "category": "RELIGION",
+      "source_headline": "A Pastoral Letter to Older Generations About Those Frustrating Millennials",
+      "question": "What critical inquiry should established religious leaders consider regarding the declining interest of younger people in traditional institutions?",
+      "reference_answer": "Leaders should consider whether younger generations actually desire to participate in their established religious organizations. This is a significant concern given the rise of people who identify as having no religious affiliation."
+    },
+    {
+      "question_id": "q_10",
+      "relevant_doc_id": "doc_02578",
+      "relevant_chunk_id": "doc_02578_c0",
+      "category": "TRAVEL",
+      "source_headline": "Aurora Shooting: United Airlines Offers Free Airfare To Grieving Family",
+      "question": "What gesture did the airline make to support the relatives of those affected by the recent tragedy?",
+      "reference_answer": "The airline offered to provide complimentary flights to the mourning family members. This was confirmed in a statement acknowledging the impact of the events."
+    },
+    {
+      "question_id": "q_11",
+      "relevant_doc_id": "doc_04182",
+      "relevant_chunk_id": "doc_04182_c0",
+      "category": "ENVIRONMENT",
+      "source_headline": "The Dust Bowl: Ken Burns Featured At The National Youth Summit (VIDEO)",
+      "question": "What historical environmental disaster was discussed during the recent youth gathering?",
+      "reference_answer": "The event featured a discussion regarding the Dust Bowl. This historical period of severe soil erosion and drought was highlighted during the summit."
+    },
+    {
+      "question_id": "q_12",
+      "relevant_doc_id": "doc_13117",
+      "relevant_chunk_id": "doc_13117_c0",
+      "category": "PARENTS",
+      "source_headline": "Tough Love: My Most Excruciating Night as a Parent",
+      "question": "How did the author describe the frequency and nature of their interactions with their child during the final months of the minor's adolescence?",
+      "reference_answer": "The author saw their child only about 12 times over a four-month period, and when they did meet, the child appeared exhausted or disconnected."
+    },
+    {
+      "question_id": "q_13",
+      "relevant_doc_id": "doc_02719",
+      "relevant_chunk_id": "doc_02719_c0",
+      "category": "MONEY",
+      "source_headline": "Buying An Apple Gadget? Here Are 10 Things You Should Know",
+      "question": "What considerations should a consumer keep in mind before purchasing a new piece of electronic hardware?",
+      "reference_answer": "Consumers should be aware of potential issues regarding customer service fatigue and specific risks associated with certain applications. Additionally, the article suggests being mindful of how these purchases might impact personal spiritual connections."
+    },
+    {
+      "question_id": "q_14",
+      "relevant_doc_id": "doc_00617",
+      "relevant_chunk_id": "doc_00617_c0",
+      "category": "WELLNESS",
+      "source_headline": "The Most (And Least) Obese Metro Areas In The U.S.",
+      "question": "Which regions in the country exhibit the highest and lowest levels of weight-related health issues?",
+      "reference_answer": "The article identifies specific metropolitan areas with the highest and lowest rates of obesity across the United States."
+    },
+    {
+      "question_id": "q_15",
+      "relevant_doc_id": "doc_07064",
+      "relevant_chunk_id": "doc_07064_c0",
+      "category": "HOME & LIVING",
+      "source_headline": "Two Richard Neutra Homes Go Up For Sale, Offers A Rare Chance To Own A Piece Of History (PHOTOS)",
+      "question": "What is being offered for purchase that provides a unique opportunity to acquire a historically significant residence designed by a famous architect?",
+      "reference_answer": "Two homes designed by a renowned architect are being put on the market. These properties are considered rare opportunities because they are seldom available for sale."
+    },
+    {
+      "question_id": "q_16",
+      "relevant_doc_id": "doc_02618",
+      "relevant_chunk_id": "doc_02618_c0",
+      "category": "CULTURE & ARTS",
+      "source_headline": "D-L Alvarez's 'MATRIX 243' Brings Granulated Horror To Berkeley Art Museum (PHOTOS)",
+      "question": "What specific visual elements characterize the second series of the current art exhibition?",
+      "reference_answer": "The second series features patchwork bodysuits that are draped. It is titled 'Something To Cry About (I and II).'"
+    },
+    {
+      "question_id": "q_17",
+      "relevant_doc_id": "doc_11402",
+      "relevant_chunk_id": "doc_11402_c0",
+      "category": "QUEER VOICES",
+      "source_headline": "Mom Announces Her Son Is Transgender In The Best Way",
+      "question": "How did a parent describe the experience of sharing their child's gender identity with others?",
+      "reference_answer": "The mother expressed that she shared the news about her son's identity in a positive and supportive manner. She provided a loving tribute to him during the announcement."
+    },
+    {
+      "question_id": "q_18",
+      "relevant_doc_id": "doc_07410",
+      "relevant_chunk_id": "doc_07410_c0",
+      "category": "STYLE & BEAUTY",
+      "source_headline": "Vogue.com's North West Defense: The Name Is Not 'That Unusual'",
+      "question": "What is the reasoning provided for why a child might be given a non-traditional name?",
+      "reference_answer": "The name is considered reasonable because there is a significant proportion of unique names being chosen by parents. This trend makes unconventional naming choices more understandable in the current social context."
+    },
+    {
+      "question_id": "q_19",
+      "relevant_doc_id": "doc_14711",
+      "relevant_chunk_id": "doc_14711_c0",
+      "category": "STYLE",
+      "source_headline": "The Perfect Lives of Style Bloggers",
+      "question": "What realization did the author reach regarding the lifestyle portrayed by certain online influencers?",
+      "reference_answer": "The author realized they will never achieve the flawless domestic lifestyle depicted by these influencers. They concluded that it is acceptable not to maintain a constant schedule of high-maintenance beauty treatments and fitness routines."
+    },
+    {
+      "question_id": "q_20",
+      "relevant_doc_id": "doc_10737",
+      "relevant_chunk_id": "doc_10737_c0",
+      "category": "ENTERTAINMENT",
+      "source_headline": "Oscar Documentaries and Others: The Act of Killing and The Last of the Unjust",
+      "question": "How did a prominent figure describe the experience of encountering individuals who were openly celebrating past atrocities?",
+      "reference_answer": "The individual compared the experience to returning to a country where those responsible for historical crimes were openly boasting about their actions."
+    },
+    {
+      "question_id": "q_21",
+      "relevant_doc_id": "doc_12671",
+      "relevant_chunk_id": "doc_12671_c0",
+      "category": "TASTE",
+      "source_headline": "Chefs Reveal Their Favorite Foods To Grill... Other Than Burgers",
+      "question": "What types of culinary items do professional cooks prefer to prepare when they want to move beyond standard meat patties?",
+      "reference_answer": "Chefs shared a variety of their favorite foods to cook that serve as alternatives to the common burger. These choices represent their preferences for elevating their culinary offerings."
+    },
+    {
+      "question_id": "q_22",
+      "relevant_doc_id": "doc_14981",
+      "relevant_chunk_id": "doc_14981_c0",
+      "category": "MEDIA",
+      "source_headline": "Promoting Press Freedom -- U.S. Spends Over $100 Million Per Year",
+      "question": "What constitutional principle prevents the government from limiting the rights of people to speak or the ability of the media to report freely?",
+      "reference_answer": "The First Amendment of the Constitution prohibits Congress from restricting the press or the rights of individuals to speak freely. This ensures the protection of freedom of expression."
+    },
+    {
+      "question_id": "q_23",
+      "relevant_doc_id": "doc_12832",
+      "relevant_chunk_id": "doc_12832_c0",
+      "category": "COLLEGE",
+      "source_headline": "College Students Helped End the War in Vietnam; Can't They Stop Rape on Campus?",
+      "question": "What is the potential of high-achieving students to influence and improve the social conditions of their environment?",
+      "reference_answer": "These students are committed to leadership and community service, possessing the drive to envision and actively work toward creating a better society."
+    },
+    {
+      "question_id": "q_24",
+      "relevant_doc_id": "doc_12570",
+      "relevant_chunk_id": "doc_12570_c0",
+      "category": "ARTS",
+      "source_headline": "ROW Premieres Tchaikovsky Rarity",
+      "question": "Which musical performance was recently debuted by a specialist in traditional Russian opera?",
+      "reference_answer": "A rare piece by Tchaikovsky was premiered by a pianist who has spent twenty years performing authentic Russian operatic repertoire in Philadelphia."
+    },
+    {
+      "question_id": "q_25",
+      "relevant_doc_id": "doc_14776",
+      "relevant_chunk_id": "doc_14776_c0",
+      "category": "HEALTHY LIVING",
+      "source_headline": "3 Times When Giving Is Not a Good Thing",
+      "question": "What is the core purpose of the holiday season according to the text?",
+      "reference_answer": "The true essence of the season is about sharing comfort and spirit with loved ones while fully experiencing the surrounding decorations and music. It suggests that focusing on these sensory experiences and connections is more important than the act of giving."
+    }
+  ]
+}
