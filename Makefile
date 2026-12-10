@@ -14,3 +14,9 @@ format:
 
 ingest:
 	uv run python scripts/ingest_rag.py
+
+up:
+	uv run python scripts/deploy_minikube.py
+
+down:
+	minikube stop

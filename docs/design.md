@@ -168,9 +168,9 @@
 
 | Процес / Подія | Відповідальна роль | Дії та механізм контролю |
 | --- | --- | --- |
-| Перегляд алерту про дрифт | ML-інженер | Отримує сповіщення (Telegram/Slack/Email), відкриває дашборд Grafana та звіт Evidently, з’ясовує причину (реальна зміна тем у новинах чи технічний збій вхідних даних) і приймає рішення про запуск перенавчання або фікс пайплайну. |
-| Затвердження промоушену моделі | ML-тімлід / Власник сервісу | Перевіряє в MLflow метрики нового кандидата (`challenger`), матрицю помилок та відсутність просадок по класах, після чого вручну схвалює перемикання аліасу `champion` на нову версію моделі (або відкат на попередню версію при проблемах). |
-| Ручне перевизначення рішення (Override) | Випусковий редактор | Якщо система призначила неправильну категорію (або позначила статтю як `NEEDS_MANUAL_REVIEW` через низьку впевненість), редактор у CMS вручну обирає правильну рубрику зі списку. Зміна автоматично зберігається як підтверджена мітка (ground truth) і використовується для розрахунку реальної точності та наступного донавчання моделі. |
+| Перегляд алерту про дрифт | Черговий ML-інженер | Отримує миттєве сповіщення в **Telegram** від бота `news_mlops_alert_bot` (через Prometheus → Alertmanager), відкриває дашборд Grafana (`News Classification — Serving & Drift Monitoring`) та звіт Evidently. При критичному дрейфі (`NewsInputDriftCritical`, `share > 0.85`) сервіс `drift-remediation` автоматично відкочує `@champion` на попередню версію, а інженер розслідує першопричину (збій парсера CMS чи реальний зсув новин). |
+| Затвердження промоушену моделі | ML-тімлід / Власник сервісу | Перевіряє в кластерному MLflow (`http://mlflow:5000`) метрики кандидата (`Macro-F1`, відсутність просадок по класах, затримку `p95 ≤ 300 мс`), після чого вручну виконує промоушен (`scripts/promote_model.py` — перемикання аліасу `@champion`) та перезапуск `deployment/ml-service` без перезбірки образу. |
+| Ручне перевизначення рішення (Override) | Випусковий редактор | Якщо система призначила неправильну категорію або повернула `NEEDS_MANUAL_REVIEW` (`confidence < 0.45`), редактор у CMS вручну обирає правильну рубрику. Підтверджена мітка зберігається для розрахунку відкладеної якості (`ground_truth_labels`) та наступного перенавчання. |
 
 ## 6. Реалізація
 
@@ -214,6 +214,36 @@ flowchart LR
     CFG -.-> QRY
 ```
 
+**Діаграма 5 — Реальна топологія розгорнутого кластера Minikube (Lab 4):**
+
+```mermaid
+flowchart TB
+    CMS["Клієнт / CMS / replay_traffic.py"] -->|"HTTP :8000 /predict"| ML["ml-service (FastAPI :8000)\n@champion із MLflow"]
+    CMS -->|"HTTP :8001 /query, /classify"| LLM["llm-service (FastAPI :8001)\nconfigs/rag.yaml + prompts/"]
+
+    subgraph K8S["Minikube Cluster (namespace: default)"]
+        ML -->|"SQL: author_features + inference_logs"| PG[("postgres (pgvector:pg16 :5432)\nnews_warehouse + mlflow")]
+        LLM -->|"SQL: pgvector news_rag_chunks"| PG
+        ML -->|"Load models:/...@champion"| MLF["mlflow (:5000)\nTracking & Model Registry"]
+        MLF --> PG
+
+        CJ["CronJob: evidently-drift-monitor\n(*/5 * * * *)"] -->|"SELECT inference_logs\nvs reference_window.csv"| PG
+        CJ -->|"Push news_drift_*"| PGW["pushgateway (:9091)"]
+
+        PROM["prometheus (:9090)\nscrape 15s + alert_rules.yml"] -->|"/metrics"| ML
+        PROM -->|"/metrics"| LLM
+        PROM -->|"/metrics"| PGW
+        GRAF["grafana (:3000)\nServing & Drift Dashboard"] --> PROM
+
+        PROM -->|"Firing alerts"| AM["alertmanager (:9093)"]
+        AM -->|"Webhook: NewsInputDriftCritical"| REM["drift-remediation (:8002)\nrollback_webhook.py"]
+        REM -->|"Rollback @champion v2 -> v1"| MLF
+    end
+
+    LLM -->|"HTTP host.minikube.internal:11434/v1"| OLL["Зовнішня LLM: Ollama\ngemma4:12b (Host GPU)"]
+    AM -->|"Telegram Bot API"| TG["Telegram: news_mlops_alert_bot\n(Черговий ML-інженер)"]
+```
+
 ### 6.2. Технічний стек (Локальне середовище vs. Хмарний аналог AWS)
 
 У межах навчального проєкту вся система розгортається локально за допомогою Docker Desktop та Minikube. Як цільовий хмарний провайдер для архітектурного проєктування та оцінки вартості обрано Amazon Web Services (AWS).
@@ -241,6 +271,10 @@ flowchart LR
 | LLM / RAG-сервіс | 0.05–0.2 RPS (вибірковий виклик) | до 2 RPS | p50 ≤ 1 500 мс, p95 ≤ 3 000 мс | Припущення з урахуванням векторного пошуку + LLM API |
 | ETL, Feature Store та дрифт-джоб | 1 запуск/добу (або 1 батч/місяць у Lab 2) | ~3 000 статей за батч | ≤ 10 хвилин на батч | Пакетна фонова обробка |
 
+**Фактично виміряні показники сервінгу в Minikube (Lab 4):**
+* **ML-сервіс (`POST /predict`):** на партіях по `200` реальних статей із `Test (2016)` через `scripts/replay_traffic.py` фактична затримка склала **`p50 = 2.64–2.98 мс`**, **`p95 = 3.13–4.26 мс`** (сумарний час обробки 200 запитів `1.28–1.54 с`, пропускна здатність `~130–156 RPS`, `0` помилок); на одиночному холодному димовому запиті після старту — `62.14 мс`. Усі показники мають >70× запас до бюджету `p95 ≤ 300 мс`.
+* **LLM / RAG-сервіс (`gemma4:12b` через `host.minikube.internal:11434/v1`):** `p50 = 495.08 мс`, `p95 = 628.76 мс` для `top_k = 5` (у межах бюджету `≤ 3 000 мс`).
+
 **Вибір режиму: Online vs. Batch (обґрунтування):**
 Для системи обрано гібридну архітектуру:
 * **Класифікація нових статей — Online (Real-time API):** новини мають критично короткий життєвий цикл (актуальність вимірюється хвилинами). Редакційна CMS має отримувати рекомендовану категорію миттєво в момент створення чи імпорту чернетки (до 300 мс), щоб матеріал без затримок потрапив у відповідну рубрику сайту. Пакетний інференс раз на кілька годин чи добу призводив би до затримок публікації.
@@ -258,24 +292,23 @@ flowchart LR
 * **Термін зберігання даних (Retention Policy):** журнали запитів інференсу (вхідні фічі, прогнози, метадані для моніторингу дрифту) зберігаються 90 днів *(припущення)*, після чого автоматично очищуються; версіоновані зрізи навчальних даних та артефакти моделей у MinIO/S3 зберігаються 12 місяців для забезпечення відтворюваності та аудиту.
 
 ### 6.6. Моніторинг та алертинг (Monitoring & Alerting)
-*(Перша чернетка; реальні дашборди, CronJob та сповіщення реалізуються у Lab 4.)*
 
 **Що логується:**
-Кожен запит, обслужений ML-сервісом (`/predict`) та LLM-сервісом, записується у структурований журнал (JSON/БД): `request_id`, `timestamp`, значення вхідних числових і категоріальних фіч (`headline_len_chars`, `headline_word_count`, `desc_word_count`, `uppercase_ratio`, `has_author`, `day_of_week`, `author_articles_30d`), прогнозована категорія (`predicted_category`), впевненість (`confidence`), версія моделі (`model_version`), час відповіді (`latency_ms`) та HTTP-статус. Саме цей лог формує поточне вікно (current window) для перевірки дрифту.
+Кожен запит `POST /predict` у `ml-service` записується в таблицю `inference_logs` бази PostgreSQL (`news_warehouse`): `request_id`, `timestamp`, 10 вхідних ознак (`headline_len_chars`, `headline_word_count`, `desc_word_count`, `uppercase_ratio`, `has_author`, `day_of_week`, `is_weekend`, `author_articles_30d`, `author_avg_headline_len_30d`, `author_top_category_90d`), `predicted_category`, `confidence`, `needs_manual_review`, `model_version` і `latency_ms`. Саме останні `200` записів цієї таблиці формують поточне вікно (`current window`) для `CronJob` Evidently.
 
-**Метрики та пороги спрацьовування алертів:**
+**Обчислювані метрики та налаштовані пороги спрацьовування (`k8s/06-prometheus.yaml`):**
 
-| Категорія | Метрика та інструмент | Поріг спрацьовування (припущення) | Рівень |
-| --- | --- | --- | --- |
-| Сервісні (Prometheus) | p95 latency (`/predict`) | > 300 мс протягом 5 хв | Warning |
-| Сервісні (Prometheus) | Частка помилок HTTP 5xx | > 1% запитів протягом 5 хв | Critical |
-| Дрифт фіч (Evidently) | Статистичний тест фіч (KS для числових, χ² для категоріальних) | p-value < 0.05 для ключової фічі або частка колонок із дрифтом ≥ 0.25 | Warning / Critical |
-| Дрифт прогнозів (Evidently) | Зсув розподілу прогнозованих рубрик / частка `confidence < 0.45` | Частка низької впевненості > 20% за вікно | Warning |
-| Якість моделі (із затримкою) | Macro-F1 на підтверджених редакторами статтях (через 1–24 год) | < 0.70 на тижневому вікні | Critical |
+| Категорія | Назва метрики (Prometheus) | Інструмент / Тест | Поріг спрацьовування | Рівень та дія |
+| --- | --- | --- | --- | --- |
+| Сервісні (`ml-service`, `llm-service`) | `ml_service_requests_total`, `ml_service_request_latency_seconds`, `ml_service_predictions_total`, `ml_service_prediction_confidence`, `llm_service_requests_total`, `llm_service_tokens_total` | Prometheus (`/metrics`, scrape `15s`) | Візуалізація на дашборді Grafana (контроль `p95 ≤ 300 мс` та `HTTP 5xx = 0`) | Моніторинг SLO |
+| Загальний дрейф даних | `news_drift_share_of_drifted_columns`, `news_drift_drifted_columns_count`, `news_drift_dataset_detected` | Evidently `DataDriftPreset` (KS / $\chi^2$ / Z-test) → Pushgateway | `news_drift_share_of_drifted_columns > 0.85` протягом `15s` (`NewsInputDriftCritical`) | **Critical** → Telegram + авто-відкат `@champion` (`drift-remediation`) |
+| Дрейф структурних ознак | `news_drift_feature_score{feature, stattest}`, `news_drift_feature_detected{feature}` | Evidently (K-S для `day_of_week`, Z-test для `has_author`) | `p-value < 0.01` для `has_author` або `day_of_week` протягом `15s` (`NewsStructuralFeatureDrift`) | **Warning** → Telegram |
+| Дрейф прогнозів та впевненості | `news_drift_prediction_score`, `news_drift_prediction_detected`, `news_drift_low_confidence_share` | Evidently (`predicted_category`) + частка `confidence < 0.45` | Візуалізація в Grafana (базовий рівень `low_confidence_share ≈ 0.51`) | Діагностика без міток |
+| Відкладена якість (після міток) | `news_drift_quality_macro_f1`, `news_drift_quality_accuracy` | `drift_job.py` при наявності `ground_truth_labels` (`≥ 5` міток) | Контроль деградації після надходження редакторських правок | Відкладений контроль |
 
-**Розклад і канал доставки алертів:**
-* **Розклад:** сервісні метрики збираються Prometheus кожні 15 секунд через `/metrics`; джоб детекції дрифту (Evidently, Kubernetes CronJob) запускається 1 раз на добу (у проді о 02:00 UTC; у Lab 4 — з прискореним інтервалом для демонстрації) і відправляє результати в Prometheus Pushgateway та Grafana.
-* **Хто отримує алерт:** при перевищенні порогу Alertmanager (або Grafana Alerting) автоматично надсилає сповіщення у робочий канал Telegram / Slack (або Email) черговому ML-інженеру.
+**Розклад та канал сповіщень:**
+* **Розклад:** Prometheus опитує `/metrics` сервісів та Pushgateway кожні **15 секунд** (`evaluation_interval: 15s`); Kubernetes `CronJob` **`evidently-drift-monitor`** (`k8s/08-drift-cronjob.yaml`) запускається кожні **5 хвилин (`*/5 * * * *`)**, порівнює `configs/reference_window.csv` (500 статей `Train 2012–2014`) із поточним вікном (`DRIFT_WINDOW_LIMIT=200`) і відправляє метрики до `pushgateway:9091`.
+* **Отримувач і канал сповіщень:** **Alertmanager** (`k8s/09-alertmanager.yaml`) маршрутизує сповіщення в **Telegram** черговому ML-інженеру через бота `news_mlops_alert_bot` (секрет `telegram-alert-secret`, `send_resolved: true`) і паралельно (`continue: true`) викликає вебхук `http://drift-remediation:8002/webhook/alertmanager` для автоматичного відкату `@champion` при `NewsInputDriftCritical`.
 
 ### 6.7. Оцінка вартості в хмарі (Cloud Cost Estimation — AWS)
 
@@ -432,9 +465,16 @@ flowchart LR
 | RAG Q&A (`top_k = 5`, `gemma4:12b`) | 25 запитів | 635.40 | 495.08 | 628.76 | 506.6 / 20.7 | $0.00 |
 | RAG Q&A (`top_k = 10`, `gemma4:12b`) | 25 запитів | 892.10 | 692.24 | 878.81 | 873.9 / 25.3 | $0.00 |
 
-*(Бенчмарки HTTP-сервінгу в кластері Minikube будуть додані після виконання Лабораторної роботи 4.)*
+**Бенчмарки HTTP-сервінгу в кластері Minikube (Lab 4):**
+
+| Сервіс / Сценарій | Обсяг запитів | Latency p50 (мс) | Latency p95 (мс) | Помилки | Примітка |
+| --- | --- | ---: | ---: | ---: | --- |
+| `ml-service` (`POST /predict`, baseline replay) | 200 запитів | 2.64 | 3.54 | 0 | Запис у `inference_logs` увімкнено, модель `@champion` з MLflow |
+| `ml-service` (`POST /predict`, drift replay 40%) | 200 запитів | 2.67 | 3.13 | 0 | Пропускна здатність ~156 RPS (`1.28 с` на 200 запитів) |
+| `ml-service` (`POST /predict`, smoke test `make up`) | 1 холодний запит | 62.14 | 62.14 | 0 | Одразу після старту кластера (`model_version: 1`) |
+| `evidently-drift-monitor` (`CronJob`, 200 vs 500) | 1 запуск | ~7 000 | ~7 000 | 0 | Повний звіт `DataDriftPreset` + push у Pushgateway |
 
 ### 7.4. План розвитку / Roadmap
 * **Lab 2 (Пайплайни даних, версіонування, бейзлайн і MLflow):** реалізовано версіонування датасету HuffPost через DVC + MinIO, ідемпотентний ETL-пайплайн в Apache Airflow 3 із перевірками якості, сховище ознак Feast із point-in-time коректністю, навчання бейзлайну та базової ML-моделі й реєстрацію чемпіона в MLflow із повним відстеженням походження (lineage).
-* **Lab 3 (LLM-бейзлайн і RAG-пошук):** додасть відтворюваний пайплайн індексації та пошуку по текстах новин HuffPost у `pgvector`, версіоновані промпти для LLM-класифікації в MLflow, оцінку якості пошуку (Hit Rate, MRR) і відповідей та фактичні вимірювання затримки й вартості запитів.
-* **Lab 4 (Сервінг у Minikube, моніторинг і дрифт):** контейнеризує ML- та LLM-сервіси, розгорне їх разом із MLflow, Prometheus, Grafana та регулярним джобом Evidently у локальному кластері Minikube, а також налаштує детекцію дрифту з доставкою реального алерту людині.
+* **Lab 3 (LLM-бейзлайн і RAG-пошук):** реалізовано відтворюваний пайплайн індексації та пошуку по текстах новин HuffPost у `pgvector` (`15 000` документів / `15 107` чанків), версіоновані промпти в MLflow, оцінку пошуку (`Hit Rate@k`, `MRR@k`) і відповідей (`LLM-as-a-judge`) та фактичні вимірювання затримки й токенів.
+* **Lab 4 (Сервінг у Minikube, моніторинг і дрифт):** контейнеризовано ML- та LLM-сервіси, розгорнуто повний стек у Minikube (`make up`) разом із MLflow, Prometheus, Pushgateway, Grafana, Alertmanager, `drift-remediation` та `CronJob` Evidently, виконано ін'єкцію дрейфу з доставкою сповіщень у Telegram та автоматичним відкатом `@champion`.

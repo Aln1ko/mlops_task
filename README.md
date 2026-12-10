@@ -53,6 +53,18 @@ make lint
 | Вимірювання токенів (in/out), вартості (`$0.00` локально), затримок `p50`/`p95` (із холодним викликом) та обґрунтування вибору інференсу | Виконано | [`docs/design.md` (розділи 6.3, 6.7, 7.3)](docs/design.md), [`scripts/eval_rag.py`](scripts/eval_rag.py) |
 
 
+## Lab 4 — Maturity Scorecard
+
+| Вимога Lab 4 | Статус | Артефакт / Підтвердження |
+| --- | --- | --- |
+| Оновлений дизайн-документ (розділи 5.5, 6.1, 6.3, 6.6, 7.3, 7.4 із реальною топологією Minikube, виміряними затримками та правилами алертингу) | Виконано | [`docs/design.md`](docs/design.md) |
+| Контейнеризація ML- та LLM-сервісів (`/health` з 503 до готовності, `/metrics`, тонкий LLM-контейнер із `configs/rag.yaml`) | Виконано | [`docker/ml-service/Dockerfile`](docker/ml-service/Dockerfile), [`docker/llm-service/Dockerfile`](docker/llm-service/Dockerfile), [`src/news_classifier/serving/ml_app.py`](src/news_classifier/serving/ml_app.py), [`src/news_classifier/serving/llm_app.py`](src/news_classifier/serving/llm_app.py) |
+| Розгортання в Minikube разом із кластерним MLflow (`ConfigMap`, `Secret`, `readiness`/`liveness`) та промоушен моделі без перезбірки образу | Виконано | [`k8s/`](k8s/), [`scripts/promote_model.py`](scripts/promote_model.py) |
+| Моніторинг за розкладом (`CronJob` Evidently `*/5 * * * *` → Pushgateway → Prometheus → Grafana) та скріншот після двох вікон | Виконано | [`k8s/05-pushgateway.yaml`](k8s/05-pushgateway.yaml), [`k8s/06-prometheus.yaml`](k8s/06-prometheus.yaml), [`k8s/07-grafana.yaml`](k8s/07-grafana.yaml), [`k8s/08-drift-cronjob.yaml`](k8s/08-drift-cronjob.yaml), [`docs/images/grafana_two_windows.png`](docs/images/grafana_two_windows.png) |
+| Ін'єкція контрольованого дрейфу (`40%` рядків через `/predict`), обґрунтування порогів і доставка сповіщення людині в Telegram | Виконано | [`scripts/replay_traffic.py`](scripts/replay_traffic.py), [`k8s/09-alertmanager.yaml`](k8s/09-alertmanager.yaml), [`docs/images/grafana_drift_detection.png`](docs/images/grafana_drift_detection.png), [`docs/images/telegram_drift_alert.png`](docs/images/telegram_drift_alert.png) |
+| Автоматична реакція на сповіщення (Stretch): відкат `@champion` (`v2 → v1`) по вебхуку від Alertmanager | Виконано | [`src/news_classifier/serving/rollback_webhook.py`](src/news_classifier/serving/rollback_webhook.py), [`k8s/10-drift-remediation.yaml`](k8s/10-drift-remediation.yaml) |
+| Однокомандне розгортання з чистого клону та димовий тест (`make up`, `3 хв 11 с` із кешем) | Виконано | [`Makefile`](Makefile), [`scripts/deploy_minikube.py`](scripts/deploy_minikube.py) |
+
 ## Версіонування даних (DVC) та локальна інфраструктура
 
 ### Типи remote-сховищ
@@ -372,3 +384,285 @@ uv run python scripts/eval_rag.py
 **Висновки з експерименту:**
 - Збільшення `top_k` з `1` до `10` підвищує `Hit Rate@k` більш ніж утричі (з `0.2000` до `0.6800`), а `Answer Score` — з `0.2000` до `0.4800`, оскільки додаткові релевантні фрагменти дають моделі достатній фактичний контекст без вигадок.
 - Середня кількість вхідних токенів зростає пропорційно до `top_k` (від `213.8` до `873.9` токенів на запит), проте затримка локального інференсу на NVIDIA RTX 5060 Ti 16GB навіть для `top_k = 10` (`p50 = 692.24 мс`, `p95 = 878.81 мс`) впевнено вкладається у бюджет `≤ 3 000 мс` за нульових прямих витрат на API (`$0.00`).
+
+## Контейнеризація ML- та LLM-сервісів (Lab 4)
+
+Обидва сервіси інференсу реалізовано на базі **FastAPI** та запаковано в окремі Docker-образи без «вшитих» артефактів моделей усередину контейнерів:
+
+| Сервіс | Образ | Dockerfile | Порт | Ендпоїнти | Джерело моделі / конфігурації |
+| --- | --- | --- | ---: | --- | --- |
+| **ML-сервіс** | `news-ml-service:latest` | [`docker/ml-service/Dockerfile`](docker/ml-service/Dockerfile) | `8000` | `GET /health`, `POST /predict`, `GET /metrics` | Завантажує модель із MLflow Model Registry за аліасом (`models:/news-category-classifier@champion`) під час старту |
+| **LLM / RAG-сервіс** | `news-llm-service:latest` | [`docker/llm-service/Dockerfile`](docker/llm-service/Dockerfile) | `8001` | `GET /health`, `POST /query`, `POST /classify`, `GET /metrics` | «Тонкий» контейнер: читає [`configs/rag.yaml`](configs/rag.yaml) та промпти Lab 3 ([`prompts/rag_qa.txt`](prompts/rag_qa.txt), [`prompts/rag_classify.txt`](prompts/rag_classify.txt)), шукає в `pgvector` і викликає зовнішній LLM-сервер (Ollama / OpenAI-compatible API) по HTTP поза кластером |
+
+Вихідний код сервісів міститься у [`src/news_classifier/serving/ml_app.py`](src/news_classifier/serving/ml_app.py) та [`src/news_classifier/serving/llm_app.py`](src/news_classifier/serving/llm_app.py).
+
+### Збірка Docker-образів із кореня репозиторію
+
+```bash
+docker build -f docker/ml-service/Dockerfile -t news-ml-service:latest .
+docker build -f docker/llm-service/Dockerfile -t news-llm-service:latest .
+```
+
+### Перевірка готовності (`/health`) за відсутності моделі
+
+Ендпоїнт `/health` повертає `HTTP 503 Service Unavailable`, доки сервіс не завантажить артефакт моделі з MLflow (для ML-сервісу) або конфігурацію, ембедер та підключення до `pgvector`/LLM API (для LLM-сервісу). Це гарантує, що readiness-проба Kubernetes не направить трафік на неготовий контейнер:
+
+```bash
+# Перевірка ML-сервісу без підключеного MLflow
+docker run -d --name test-ml -p 18000:8000 news-ml-service:latest
+curl -i http://localhost:18000/health
+# HTTP/1.1 503 Service Unavailable
+# {"status":"not_ready","model_name":"news-category-classifier","model_alias":"champion","error":"MLFLOW_TRACKING_URI is not configured"}
+
+curl -s http://localhost:18000/metrics | grep ml_service_model_ready
+# ml_service_model_ready 0.0
+docker rm -f test-ml
+
+# Перевірка LLM-сервісу без підключеної БД / LLM API
+docker run -d --name test-llm -p 18001:8001 news-llm-service:latest
+curl -i http://localhost:18001/health
+# HTTP/1.1 503 Service Unavailable
+# {"status":"not_ready","error":"LLM/RAG initialization failed: NEWS_DB_URL is not configured"}
+docker rm -f test-llm
+```
+
+## Розгортання в Minikube та динамічний промоушен моделі (Lab 4)
+
+Усі компоненти системи розгортаються в локальному кластері **Minikube** за допомогою маніфестів у директорії [`k8s/`](k8s/):
+
+* [`k8s/00-config-secret.yaml`](k8s/00-config-secret.yaml) — `ConfigMap` (`app-config`, внутрішні DNS-адреси `http://mlflow:5000`, `http://host.minikube.internal:11434/v1`, пороги) та `Secret` (`app-secrets`, реквізити PostgreSQL і ключ LLM API);
+* [`k8s/01-postgres.yaml`](k8s/01-postgres.yaml) — `Deployment`, `Service` і `PersistentVolumeClaim` для PostgreSQL 16 із розширенням `pgvector`;
+* [`k8s/02-mlflow.yaml`](k8s/02-mlflow.yaml) — `Deployment`, `Service` і `PersistentVolumeClaim` для MLflow Tracking Server & Model Registry всередині кластера;
+* [`k8s/03-ml-service.yaml`](k8s/03-ml-service.yaml) та [`k8s/04-llm-service.yaml`](k8s/04-llm-service.yaml) — `Deployment` і `Service` для обох FastAPI-сервісів із `readinessProbe` та `livenessProbe` на `/health`.
+
+### Завантаження образів у Minikube та деплой
+
+```bash
+docker build -f docker/mlflow/Dockerfile -t news-mlflow:latest .
+minikube image load news-mlflow:latest
+minikube image load news-ml-service:latest
+minikube image load news-llm-service:latest
+
+kubectl apply -f k8s/
+```
+
+### Стан кластера (`kubectl get pods,svc`)
+
+```text
+NAME                                         READY   STATUS      RESTARTS        AGE
+pod/alertmanager-5777bb6df8-n9k8c            1/1     Running     1 (2m31s ago)   23m
+pod/drift-remediation-cb9d8ccd7-ctsxv        1/1     Running     1 (2m31s ago)   23m
+pod/evidently-drift-monitor-29948815-9mntq   0/1     Completed   3 (114s ago)    2m23s
+pod/grafana-644c9856-cwrnb                   1/1     Running     2 (2m31s ago)   3h55m
+pod/llm-service-cc9869f9d-4mvtv              1/1     Running     5 (2m31s ago)   6h15m
+pod/ml-service-6c5b8bbc99-dx55n              1/1     Running     1 (2m31s ago)   88m
+pod/mlflow-69dd89b85f-lh6gm                  1/1     Running     3 (75s ago)     6h4m
+pod/postgres-585fd5c56b-nfhxw                1/1     Running     2 (2m31s ago)   6h15m
+pod/prometheus-84895c75dd-rmjxn              1/1     Running     1 (2m31s ago)   56m
+pod/pushgateway-6b5b9c97fd-q6sjm             1/1     Running     2 (2m31s ago)   3h55m
+
+NAME                        TYPE        CLUSTER-IP       EXTERNAL-IP   PORT(S)    AGE
+service/alertmanager        ClusterIP   10.110.183.235   <none>        9093/TCP   56m
+service/drift-remediation   ClusterIP   10.110.175.104   <none>        8002/TCP   23m
+service/grafana             ClusterIP   10.102.97.244    <none>        3000/TCP   3h55m
+service/kubernetes          ClusterIP   10.96.0.1        <none>        443/TCP    9h
+service/llm-service         ClusterIP   10.108.17.237    <none>        8001/TCP   6h15m
+service/ml-service          ClusterIP   10.109.29.147    <none>        8000/TCP   6h15m
+service/mlflow              ClusterIP   10.99.237.144    <none>        5000/TCP   6h15m
+service/postgres            ClusterIP   10.111.73.79     <none>        5432/TCP   6h15m
+service/prometheus          ClusterIP   10.105.234.149   <none>        9090/TCP   3h55m
+service/pushgateway         ClusterIP   10.98.151.208    <none>        9091/TCP   3h55m
+```
+
+### Доказ завантаження моделі з реєстру без перезбірки Docker-образу
+
+`ml-service` завантажує модель за аліасом `models:/news-category-classifier@champion` із кластерного MLflow під час старту контейнера. Для підтвердження того, що артефакт не «вшитий» в образ, у реєстрі було просунуто нову версію моделі (`version=2`) за допомогою [`scripts/promote_model.py`](scripts/promote_model.py) та перезапущено `Deployment` без виконання `docker build`:
+
+```bash
+uv run python scripts/promote_model.py
+# Alias '@champion' для 'news-category-classifier' встановлено на version=2 (run_id=22316bb5b4b64538b3603bff9355f7c0)
+
+kubectl rollout restart deployment/ml-service
+kubectl rollout status deployment/ml-service
+```
+
+Після рестарту ендпоїнт `POST /predict` почав повертати нову версію моделі (`"model_version": "2"`):
+
+```json
+{
+  "request_id": "00acefee-c41c-454f-8785-000ec60f0f0c",
+  "category": "POLITICS",
+  "predicted_category": "POLITICS",
+  "confidence": 0.6266,
+  "needs_manual_review": false,
+  "top_k": [
+    {"category": "POLITICS", "probability": 0.6266},
+    {"category": "WORLDPOST", "probability": 0.079},
+    {"category": "WELLNESS", "probability": 0.0254}
+  ],
+  "model_version": "2",
+  "model_alias": "champion",
+  "latency_ms": 41.01
+}
+```
+
+## Моніторинг сервісів та регулярна перевірка дрифту (Lab 4)
+
+Для спостережуваності та регулярного виявлення дрифту даних і прогнозів у Minikube розгорнуто стек моніторингу:
+
+* **Prometheus** ([`k8s/06-prometheus.yaml`](k8s/06-prometheus.yaml)) — кожні 15 секунд збирає метрики з `/metrics` обох сервісів (`ml_service_requests_total`, `ml_service_request_latency_seconds`, `ml_service_predictions_total`, `ml_service_prediction_confidence`, `llm_service_requests_total`, `llm_service_tokens_total`), а також забирає метрики дрифту з Pushgateway.
+* **Prometheus Pushgateway** ([`k8s/05-pushgateway.yaml`](k8s/05-pushgateway.yaml)) — приймає метрики від короткоживучого завдання перевірки дрифту, яке запускається за розкладом і завершує роботу.
+* **Evidently CronJob** ([`k8s/08-drift-cronjob.yaml`](k8s/08-drift-cronjob.yaml), [`src/news_classifier/monitoring/drift_job.py`](src/news_classifier/monitoring/drift_job.py)) — виконується за розкладом (`*/5 * * * *`), порівнює еталонну вибірку з навчального періоду ([`configs/reference_window.csv`](configs/reference_window.csv)) із поточним вікном залогованих запитів із таблиці `inference_logs` (PostgreSQL) через `DataDriftPreset` (тест Колмогорова–Смирнова для числових ознак і тест хі-квадрат для категоріальних на малих вибірках) та відправляє метрики дрифту до Pushgateway.
+* **Grafana** ([`k8s/07-grafana.yaml`](k8s/07-grafana.yaml)) — автоматично підключає Prometheus як джерело даних і відображає дашборд `News Classification — Serving & Drift Monitoring`.
+
+### Дашборд Grafana після двох вікон моніторингу (`CronJob`)
+
+![Дашборд Grafana після двох вікон моніторингу](docs/images/grafana_two_windows.png)
+
+## Ін'єкція дрейфу, обґрунтування порогів та сповіщення (Lab 4)
+
+Для перевірки працездатності контуру виявлення дрейфу та доставки сповіщень виконано контрольоване відтворення трафіку з відкладеної вибірки **Test (2016)** через скрипт [`scripts/replay_traffic.py`](scripts/replay_traffic.py) на реальний ендпоїнт `POST /predict` без ручного редагування логів.
+
+### Сценарій експерименту
+
+1. **Базове вікно (`--mode baseline`):** 200 незмінених статей із першого півріччя 2016 року (`2016-01-01` – `2016-06-30`) з їхніми реальними датами та point-in-time ознаками авторів із Feast.
+2. **Зміщене вікно (`--mode drift --drift-fraction 0.40`):** 200 статей із другого півріччя 2016 року (`2016-07-01` – `2016-12-31`), де у **40% рядків (80 із 200, `seed=42`)** внесено задокументоване перетворення, що імітує збій парсера CMS під час пакетного імпорту:
+   * втрата метаданих автора (`authors = ""`), що безпосередньо впливає на ознаку `has_author`;
+   * зсув дати публікації на фіксований понеділок (`2016-09-05`), що зміщує розподіли `day_of_week` та `is_weekend`.
+
+### Порівняння метрик Evidently до та після ін'єкції
+
+Еталонним вікном виступає навчальний зріз `Train (2012–2014)` ([`configs/reference_window.csv`](configs/reference_window.csv), 500 записів). Через природну часову еволюцію текстів і рубрик між 2012–2014 та 2016 роками на базовому вікні вже фіксується дрейф у 8 із 11 колонок, тоді як структурні ознаки (`day_of_week`, `has_author`, `is_weekend`) залишаються стабільними:
+
+| Метрика Evidently | Baseline (`Test 2016 H1`, 0% змін) | Drift (`Test 2016 H2`, 40% змін) | Зміна |
+| --- | --- | --- | --- |
+| `news_drift_share_of_drifted_columns` | `0.7273` (`8/11`) | `1.0000` (`11/11`) | `+0.2727` (`+3` колонки) |
+| `day_of_week` (K-S `p-value`) | `0.6040` (`detected=0`) | `0.0000` (`detected=1`) | Дрейф виявлено |
+| `has_author` (Z-test `p-value`) | `0.5347` (`detected=0`) | `0.0000` (`detected=1`) | Дрейф виявлено |
+| `is_weekend` (Z-test `p-value`) | `0.0820` (`detected=0`) | `0.000006` (`detected=1`) | Дрейф виявлено |
+| `news_drift_low_confidence_share` (`< 0.45`) | `0.5100` | `0.5350` | `+0.0250` |
+
+### Вибір та обґрунтування порогів сповіщення
+
+Правила сповіщень налаштовано в Prometheus ([`k8s/06-prometheus.yaml`](k8s/06-prometheus.yaml)) із маршрутизацією через **Alertmanager** ([`k8s/09-alertmanager.yaml`](k8s/09-alertmanager.yaml)) до Telegram-бота (реквізити передаються локально через Kubernetes `Secret` `telegram-alert-secret` і не зберігаються в репозиторії):
+
+* **`NewsInputDriftCritical` (`severity: critical`):** `news_drift_share_of_drifted_columns > 0.85` протягом `15s`.
+  * *Обґрунтування:* стандартний поріг Evidently (`0.50`) спричиняв би постійні хибні тривоги вже на чистому базовому трафіку (`0.7273`). Поріг `0.85` (відповідає `≥ 10` із `11` колонок) розміщений із запасом вище природного базового рівня, але впевнено спрацьовує при масовій деградації вхідних даних (`1.0000`).
+* **`NewsStructuralFeatureDrift` (`severity: warning`):** `p-value < 0.01` для `has_author` або `day_of_week` протягом `15s`.
+  * *Обґрунтування:* суворіший рівень значущості `0.01` (замість стандартного `0.05`) зменшує ризик випадкових хибних спрацьовувань на вибірках розміром 200 записів, водночас оперативно сигналізуючи про поломку парсера авторів або дат.
+* **Баланс хибних спрацьовувань і пропущеного дрейфу:** хибний алерт коштує черговому інженеру близько 5–10 хвилин на перевірку звіту Evidently (прийнятна ціна при поодиноких інцидентах), тоді як пропущений збій вхідного пайплайна призводить до тихої деградації класифікації, втрати історичних ознак автора з Feast та перевантаження черги ручної перевірки редакторів (`needs_manual_review`).
+
+### Підтвердження виявлення дрейфу та доставки сповіщення
+
+Перехід метрик між базовим (`0.727`) і зміщеним (`1.000`) вікнами на дашборді Grafana:
+
+![Перехід метрик дрейфу в Grafana](docs/images/grafana_drift_detection.png)
+
+Реальне сповіщення, отримане в Telegram через Alertmanager після перетину порогів:
+
+![Сповіщення про дрейф у Telegram](docs/images/telegram_drift_alert.png)
+
+## Автоматична реакція на сповіщення: відкат `@champion` (Lab 4 — Stretch)
+
+Для автоматизації реагування на критичний дрейф налаштовано умовний робочий процес на базі вебхука **Alertmanager → `drift-remediation` → MLflow Model Registry**:
+
+* **Обробник подій:** [`src/news_classifier/serving/rollback_webhook.py`](src/news_classifier/serving/rollback_webhook.py) розгорнуто в Minikube як окремий `Deployment` і `Service` ([`k8s/10-drift-remediation.yaml`](k8s/10-drift-remediation.yaml)) на порту `8002`.
+* **Маршрутизація Alertmanager:** у [`k8s/09-alertmanager.yaml`](k8s/09-alertmanager.yaml) додано правило для алерту `NewsInputDriftCritical` із `continue: true`, завдяки чому при спрацюванні критичного дрейфу Alertmanager одночасно надсилає сповіщення людині в Telegram і викликає `POST http://drift-remediation:8002/webhook/alertmanager`.
+* **Дія при спрацюванні:** сервіс перевіряє наявність активного (`firing`) алерту `NewsInputDriftCritical`, переводить аліас `@champion` для `news-category-classifier` на попередню стабільну версію, позначає зняту версію аліасом `@rolled_back` і записує аудит-теги (`rollback_trigger`, `rollback_from_version`, `rollback_at_utc`) у реєстрі моделей MLflow.
+
+### Підтвердження спрацювання тригера (ініційовано Alertmanager, без ручного запуску)
+
+1. **Стан до ін'єкції дрейфу (чистий `baseline`, 0 подій):**
+
+```text
+BEFORE -> version: 2 tags: {'promoted_from_run': '22316bb5b4b64538b3603bff9355f7c0'}
+GET /events -> {"count":0,"events":[]}
+```
+
+2. **Лог автоматичного відкату в `deploy/drift-remediation` після ін'єкції дрейфу (`--drift-fraction 0.40`):**
+
+```text
+2026-12-10 18:38:23,556 [INFO] news_classifier.drift_remediation: Automated rollback executed by Alertmanager (NewsInputDriftCritical): news-category-classifier @champion moved from v2 -> v1
+INFO:     10.244.0.37:41964 - "POST /webhook/alertmanager HTTP/1.1" 200 OK
+```
+
+3. **Журнал подій (`/events`) та стан реєстру MLflow після спрацювання:**
+
+```json
+{
+  "count": 1,
+  "events": [
+    {
+      "action": "rollback_completed",
+      "model_name": "news-category-classifier",
+      "alias": "champion",
+      "from_version": "2",
+      "to_version": "1",
+      "trigger": "alertmanager:NewsInputDriftCritical",
+      "alert_starts_at": "2026-12-10T18:38:09.984Z",
+      "alert_fingerprint": "8606351a6585a015",
+      "timestamp_utc": "2026-12-10T18:38:23Z"
+    }
+  ]
+}
+```
+
+```text
+AFTER -> version: 1 tags: {'dvc_data_hash': 'bcd4791916daeac3fa5dc76786dd8bd5', 'git_commit_sha': '5e3f48cebcd0a42a867c758b607bd4266d2b0d6c', 'feature_version': 'v1', 'val_macro_f1': '0.3971', 'test_macro_f1': '0.3493', 'rollback_trigger': 'alertmanager:NewsInputDriftCritical', 'rollback_from_version': '2', 'rollback_at_utc': '2026-12-10T18:38:23Z'}
+```
+
+## Однокомандне розгортання та димовий тест (Lab 4)
+
+Весь стек (Minikube, 4 Docker-образи, PostgreSQL + `pgvector`, MLflow, `ml-service`, `llm-service`, Prometheus, Pushgateway, Grafana, Alertmanager, `drift-remediation` та `CronJob` Evidently) піднімається та перевіряється однією командою з кореня репозиторію:
+
+```bash
+make up
+```
+
+Команда виконує кросплатформний скрипт [`scripts/deploy_minikube.py`](scripts/deploy_minikube.py):
+1. Запускає кластер **Minikube** (якщо він зупинений або ще не створений).
+2. Збирає та завантажує в Minikube образи `news-mlflow`, `news-ml-service`, `news-llm-service`, `news-drift-monitor`.
+3. Застосовує всі маніфести з [`k8s/`](k8s/) та очікує готовності `postgres` і `mlflow`.
+4. Якщо в кластерному MLflow ще немає моделі `@champion` (чистий клон), автоматично підтягує дані через `dvc pull` (за потреби), запускає [`scripts/train_mlflow.py`](scripts/train_mlflow.py) та перезапускає `ml-service`; якщо таблиця `news_rag_chunks` порожня — запускає індексацію RAG.
+5. Очікує готовності всіх 9 `Deployment`, перевіряє `/health` обох сервісів і виконує димовий запит `POST /predict` на `ml-service`.
+
+*(Опційно для активації сповіщень у Telegram після `make up` створіть `telegram-alert-secret` і виконайте `kubectl rollout restart deployment/alertmanager`.)*
+
+### Час виконання
+
+* **Повторний запуск (із прогрітим кешем Docker та існуючими томами):** `3 хв 11 с` (`192.0 с`).
+* **Перший запуск на чистій копії репозиторію (збірка 4 образів, навчання моделі та індексація RAG):** орієнтовно `6–10 хв` залежно від швидкості інтернету та CPU.
+
+### Результат димового тесту (`POST /predict`) та стан кластера
+
+```json
+{
+  "request_id": "a0b46b18-2c70-4fc3-9448-ae9c351bd984",
+  "category": "POLITICS",
+  "predicted_category": "POLITICS",
+  "confidence": 0.769,
+  "needs_manual_review": false,
+  "top_k": [
+    {"category": "POLITICS", "probability": 0.769},
+    {"category": "WORLDPOST", "probability": 0.0771},
+    {"category": "COMEDY", "probability": 0.0177}
+  ],
+  "model_version": "1",
+  "model_alias": "champion",
+  "latency_ms": 62.14
+}
+```
+
+```text
+NAME                                         READY   STATUS      RESTARTS        AGE
+pod/alertmanager-5777bb6df8-n9k8c            1/1     Running     1 (2m31s ago)   23m
+pod/drift-remediation-cb9d8ccd7-ctsxv        1/1     Running     1 (2m31s ago)   23m
+pod/evidently-drift-monitor-29948815-9mntq   0/1     Completed   3 (114s ago)    2m23s
+pod/grafana-644c9856-cwrnb                   1/1     Running     2 (2m31s ago)   3h55m
+pod/llm-service-cc9869f9d-4mvtv              1/1     Running     5 (2m31s ago)   6h15m
+pod/ml-service-6c5b8bbc99-dx55n              1/1     Running     1 (2m31s ago)   88m
+pod/mlflow-69dd89b85f-lh6gm                  1/1     Running     3 (75s ago)     6h4m
+pod/postgres-585fd5c56b-nfhxw                1/1     Running     2 (2m31s ago)   6h15m
+pod/prometheus-84895c75dd-rmjxn              1/1     Running     1 (2m31s ago)   56m
+pod/pushgateway-6b5b9c97fd-q6sjm             1/1     Running     2 (2m31s ago)   3h55m
+```

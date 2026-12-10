@@ -1,0 +1,126 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: prometheus-config
+data:
+  prometheus.yml: |
+    global:
+      scrape_interval: 15s
+      evaluation_interval: 15s
+
+    alerting:
+      alertmanagers:
+        - static_configs:
+            - targets: ["alertmanager:9093"]
+
+    rule_files:
+      - /etc/prometheus/alert_rules.yml
+
+    scrape_configs:
+      - job_name: "prometheus"
+        static_configs:
+          - targets: ["localhost:9090"]
+
+      - job_name: "ml-service"
+        metrics_path: /metrics
+        static_configs:
+          - targets: ["ml-service:8000"]
+
+      - job_name: "llm-service"
+        metrics_path: /metrics
+        static_configs:
+          - targets: ["llm-service:8001"]
+
+      - job_name: "pushgateway"
+        honor_labels: true
+        static_configs:
+          - targets: ["pushgateway:9091"]
+
+  alert_rules.yml: |
+    groups:
+      - name: news-drift-alerts
+        rules:
+          - alert: NewsInputDriftCritical
+            expr: news_drift_share_of_drifted_columns > 0.85
+            for: 15s
+            labels:
+              severity: critical
+              service: ml-service
+            annotations:
+              summary: 'Критичний дрейф вхідних даних (share > 0.85)'
+              description: 'Частка колонок із дрейфом зросла до {{ printf "%.2f" $value }} (поріг 0.85; базовий рівень 0.73). Перевірте пайплайн CMS та звіт Evidently.'
+
+          - alert: NewsStructuralFeatureDrift
+            expr: news_drift_feature_score{feature="has_author"} < 0.01 or news_drift_feature_score{feature="day_of_week"} < 0.01
+            for: 15s
+            labels:
+              severity: warning
+              service: ml-service
+            annotations:
+              summary: 'Дрейф структурної ознаки {{ $labels.feature }}'
+              description: 'p-value для {{ $labels.feature }} впало до {{ printf "%.5f" $value }} (поріг 0.01). Можлива втрата поля автора або збій дат під час імпорту.'
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: prometheus
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: prometheus
+  template:
+    metadata:
+      labels:
+        app: prometheus
+    spec:
+      containers:
+        - name: prometheus
+          image: prom/prometheus:v2.55.1
+          args:
+            - "--config.file=/etc/prometheus/prometheus.yml"
+            - "--storage.tsdb.path=/prometheus"
+          ports:
+            - containerPort: 9090
+          resources:
+            requests:
+              cpu: "100m"
+              memory: "256Mi"
+            limits:
+              cpu: "500m"
+              memory: "512Mi"
+          readinessProbe:
+            httpGet:
+              path: /-/ready
+              port: 9090
+            initialDelaySeconds: 5
+            periodSeconds: 5
+          livenessProbe:
+            httpGet:
+              path: /-/healthy
+              port: 9090
+            initialDelaySeconds: 15
+            periodSeconds: 10
+          volumeMounts:
+            - name: config
+              mountPath: /etc/prometheus
+            - name: data
+              mountPath: /prometheus
+      volumes:
+        - name: config
+          configMap:
+            name: prometheus-config
+        - name: data
+          emptyDir: {}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: prometheus
+spec:
+  selector:
+    app: prometheus
+  ports:
+    - name: http
+      port: 9090
+      targetPort: 9090

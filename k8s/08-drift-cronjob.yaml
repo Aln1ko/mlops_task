@@ -1,0 +1,45 @@
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: evidently-drift-monitor
+spec:
+  schedule: "*/5 * * * *"
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      template:
+        spec:
+          restartPolicy: OnFailure
+          containers:
+            - name: drift-monitor
+              image: news-drift-monitor:latest
+              imagePullPolicy: IfNotPresent
+              envFrom:
+                - configMapRef:
+                    name: app-config
+                - secretRef:
+                    name: app-secrets
+              env:
+                - name: PUSHGATEWAY_URL
+                  value: "http://pushgateway:9091"
+                - name: REFERENCE_DATA_PATH
+                  value: "/app/configs/reference_window.csv"
+                - name: DRIFT_WINDOW_LIMIT
+                  value: "200"
+                - name: MIN_WINDOW_ROWS
+                  value: "10"
+              resources:
+                requests:
+                  cpu: "200m"
+                  memory: "512Mi"
+                limits:
+                  cpu: "800m"
+                  memory: "1536Mi"
+              volumeMounts:
+                - name: reports
+                  mountPath: /reports
+          volumes:
+            - name: reports
+              emptyDir: {}

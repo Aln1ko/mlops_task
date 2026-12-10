@@ -17,7 +17,6 @@ from sqlalchemy import create_engine, text
 from sqlalchemy.engine import Engine
 
 from news_classifier.llm import LLMClient, LLMResponse, load_prompt, parse_category
-from news_classifier.modeling import _resolve_host_db_url, load_cleaned_news, split_by_time
 
 DEFAULT_RAG_CONFIG_PATH = Path("configs/rag.yaml")
 
@@ -98,6 +97,8 @@ def load_rag_config(config_path: Path) -> RAGConfig:
 
 def get_postgres_engine(project_root: Path, db_url: str | None = None) -> Engine:
     """Створює SQLAlchemy Engine для локального PostgreSQL (news_warehouse)."""
+    from news_classifier.modeling import _resolve_host_db_url
+
     resolved = db_url or _resolve_host_db_url(project_root)
     if not resolved:
         raise RuntimeError(
@@ -143,6 +144,8 @@ def chunk_text(text_value: str, chunk_size: int, chunk_overlap: int) -> list[str
 
 def select_corpus_documents(raw_data_path: Path, cfg: RAGConfig) -> pd.DataFrame:
     """Детерміновано відбирає корпус документів із Train (2012–2014) без витоку даних."""
+    from news_classifier.modeling import load_cleaned_news, split_by_time
+
     raw_df = load_cleaned_news(raw_data_path)
     train_df, _, _ = split_by_time(raw_df)
 

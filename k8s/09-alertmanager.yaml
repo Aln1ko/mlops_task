@@ -1,0 +1,129 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: alertmanager
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: alertmanager
+  template:
+    metadata:
+      labels:
+        app: alertmanager
+    spec:
+      initContainers:
+        - name: render-config
+          image: busybox:1.36
+          envFrom:
+            - secretRef:
+                name: telegram-alert-secret
+                optional: true
+          command: ["sh", "-c"]
+          args:
+            - |
+              if [ -n "$TELEGRAM_BOT_TOKEN" ] && [ -n "$TELEGRAM_CHAT_ID" ]; then
+                cat <<EOF > /etc/alertmanager/alertmanager.yml
+              route:
+                receiver: telegram-notifications
+                group_by: ['alertname', 'service']
+                group_wait: 5s
+                group_interval: 30s
+                repeat_interval: 1h
+                routes:
+                  - matchers:
+                      - alertname="NewsInputDriftCritical"
+                    receiver: drift-rollback-webhook
+                    continue: true
+              receivers:
+                - name: drift-rollback-webhook
+                  webhook_configs:
+                    - url: "http://drift-remediation:8002/webhook/alertmanager"
+                      send_resolved: false
+                - name: telegram-notifications
+                  telegram_configs:
+                    - bot_token: "${TELEGRAM_BOT_TOKEN}"
+                      chat_id: ${TELEGRAM_CHAT_ID}
+                      parse_mode: ""
+                      send_resolved: true
+                      message: |
+                        [{{ .Status | toUpper }}] {{ .CommonLabels.alertname }}
+                        Service: {{ .CommonLabels.service }} | Severity: {{ .CommonLabels.severity }}
+                        {{ range .Alerts }}
+                        - {{ .Annotations.summary }}
+                          {{ .Annotations.description }}
+                        {{ end }}
+              EOF
+              else
+                cat <<EOF > /etc/alertmanager/alertmanager.yml
+              route:
+                receiver: default-null
+                group_by: ['alertname', 'service']
+                group_wait: 5s
+                group_interval: 30s
+                repeat_interval: 1h
+                routes:
+                  - matchers:
+                      - alertname="NewsInputDriftCritical"
+                    receiver: drift-rollback-webhook
+                    continue: true
+              receivers:
+                - name: drift-rollback-webhook
+                  webhook_configs:
+                    - url: "http://drift-remediation:8002/webhook/alertmanager"
+                      send_resolved: false
+                - name: default-null
+              EOF
+              fi
+          volumeMounts:
+            - name: config
+              mountPath: /etc/alertmanager
+      containers:
+        - name: alertmanager
+          image: prom/alertmanager:v0.27.0
+          args:
+            - "--config.file=/etc/alertmanager/alertmanager.yml"
+            - "--storage.path=/alertmanager"
+          ports:
+            - containerPort: 9093
+          resources:
+            requests:
+              cpu: "50m"
+              memory: "64Mi"
+            limits:
+              cpu: "200m"
+              memory: "128Mi"
+          readinessProbe:
+            httpGet:
+              path: /-/ready
+              port: 9093
+            initialDelaySeconds: 5
+            periodSeconds: 5
+          livenessProbe:
+            httpGet:
+              path: /-/healthy
+              port: 9093
+            initialDelaySeconds: 15
+            periodSeconds: 10
+          volumeMounts:
+            - name: config
+              mountPath: /etc/alertmanager
+            - name: storage
+              mountPath: /alertmanager
+      volumes:
+        - name: config
+          emptyDir: {}
+        - name: storage
+          emptyDir: {}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: alertmanager
+spec:
+  selector:
+    app: alertmanager
+  ports:
+    - name: http
+      port: 9093
+      targetPort: 9093
